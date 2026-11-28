@@ -41,6 +41,8 @@ interface BoardTabsProps {
   allNodes: CanvasNode[];
   disabled?: boolean;
   locale?: Locale;
+  /** When true, BoardTabs flows inside an external bottom dock instead of positioning itself absolutely. */
+  embedded?: boolean;
 }
 
 const BoardTabs: React.FC<BoardTabsProps> = ({
@@ -56,6 +58,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
   allNodes,
   disabled = false,
   locale = 'zh-TW',
+  embedded = false,
 }) => {
   const [editingBoardId, setEditingBoardId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
@@ -255,24 +258,28 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
 
   return (
     <div
-      className={`absolute bottom-6 left-6 z-20 flex items-center min-w-0 max-w-[calc(100vw-360px)] max-sm:max-w-[calc(100vw-3rem)] select-none transition-opacity duration-200 ${
+      className={`${
+        embedded
+          ? 'relative flex items-center min-w-0 max-w-full'
+          : 'fixed bottom-[calc(0.75rem+var(--safe-area-bottom))] left-3 sm:bottom-6 sm:left-6 z-20 flex items-center min-w-0 max-w-[calc(100vw-360px)] max-sm:max-w-[calc(100vw-1.5rem)]'
+      } select-none transition-opacity duration-200 ${
         disabled ? 'pointer-events-none opacity-40' : ''
       }`}
       onPointerDown={e => e.stopPropagation()}
     >
-      <div className="flex items-center gap-1.5 p-1.5 bg-gray-950/90 backdrop-blur-2xl border border-gray-800/90 rounded-2xl shadow-2xl relative min-w-0 max-w-full">
+      <div className="flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-gray-950/90 backdrop-blur-2xl border border-gray-800/90 rounded-2xl shadow-2xl relative min-w-0 max-w-full">
         {/* All Boards Overview Dropdown Trigger */}
         <div className="relative" ref={overviewRef}>
           <button
             onClick={() => setIsOverviewOpen(prev => !prev)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all border shrink-0 ${
+            className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all border shrink-0 ${
               isOverviewOpen
                 ? 'bg-blue-600/20 text-blue-400 border-blue-500/50'
                 : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60 border-transparent'
             }`}
             title={t('board.allBoards', locale)}
           >
-            <LayoutGrid className="w-4 h-4 text-blue-400" />
+            <LayoutGrid className="w-4 h-4 text-blue-400 shrink-0" />
             <span className="hidden sm:inline">{t('board.boards', locale)}</span>
             <span className="px-1.5 py-0.2 text-[10px] bg-gray-800 text-gray-400 rounded-full font-mono">
               {boards.length}
@@ -281,7 +288,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
 
           {/* Overview List Modal / Dropdown */}
           {isOverviewOpen && (
-            <div className="absolute bottom-full left-0 mb-3 w-80 max-h-96 bg-gray-900/95 backdrop-blur-2xl border border-gray-700/80 rounded-2xl shadow-2xl p-2 z-50 flex flex-col animate-fadeIn">
+            <div className="absolute bottom-full left-0 mb-3 w-[min(20rem,calc(100vw-1.5rem))] max-h-96 bg-gray-900/95 backdrop-blur-2xl border border-gray-700/80 rounded-2xl shadow-2xl p-2 z-50 flex flex-col animate-fadeIn">
               {/* Search & Header */}
               <div className="p-2 border-b border-gray-800 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
@@ -351,8 +358,8 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
                               e.stopPropagation();
                               handleOpenMenu(b, e.currentTarget);
                             }}
-                            className={`p-1 text-gray-400 hover:text-white rounded-lg hover:bg-gray-700 transition-colors opacity-0 group-hover:opacity-100 ${
-                              menuState?.board.id === b.id ? 'opacity-100 bg-gray-700 text-white' : ''
+                            className={`p-1 text-gray-400 hover:text-white rounded-lg hover:bg-gray-700 transition-colors opacity-70 sm:opacity-0 sm:group-hover:opacity-100 ${
+                              menuState?.board.id === b.id ? '!opacity-100 bg-gray-700 text-white' : ''
                             }`}
                             title={t('board.options', locale)}
                           >
@@ -374,7 +381,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
         <button
           onClick={() => handleScroll(-1)}
           disabled={!canScrollLeft}
-          className="p-1 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors shrink-0 disabled:opacity-30 disabled:pointer-events-none"
+          className="p-0.5 sm:p-1 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors shrink-0 disabled:opacity-30 disabled:pointer-events-none"
           title={t('board.scrollLeft', locale)}
         >
           <ChevronLeft className="w-4 h-4" />
@@ -431,7 +438,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
                   <div
                     onClick={() => onSelectBoard(board.id)}
                     onDoubleClick={() => handleStartRename(board)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer select-none ${
+                    className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer select-none ${
                       isActive
                         ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 font-semibold'
                         : 'text-gray-300 hover:text-white hover:bg-gray-850 bg-gray-900/60 border border-gray-800/80'
@@ -455,7 +462,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
                       </span>
                     )}
 
-                    <span className="max-w-[120px] truncate">{board.name}</span>
+                    <span className="max-w-[76px] sm:max-w-[120px] truncate">{board.name}</span>
 
                     {/* Node count pill */}
                     <span
@@ -476,9 +483,9 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
                         e.stopPropagation();
                         handleOpenMenu(board, e.currentTarget);
                       }}
-                      className={`p-1 rounded-lg hover:bg-white/25 text-gray-300 hover:text-white transition-all cursor-pointer ${
-                        isActive ? 'opacity-85 hover:opacity-100' : 'opacity-0 group-hover:opacity-100'
-                      } ${menuState?.board.id === board.id ? 'opacity-100 bg-white/25 text-white' : ''}`}
+                      className={`p-0.5 sm:p-1 rounded-lg hover:bg-white/25 text-gray-300 hover:text-white transition-all cursor-pointer ${
+                        isActive ? 'opacity-85 hover:opacity-100' : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100'
+                      } ${menuState?.board.id === board.id ? '!opacity-100 bg-white/25 text-white' : ''}`}
                       title={t('board.options', locale)}
                       aria-label={t('board.options', locale)}
                     >
@@ -496,7 +503,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
         <button
           onClick={() => handleScroll(1)}
           disabled={!canScrollRight}
-          className="p-1 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors shrink-0 disabled:opacity-30 disabled:pointer-events-none"
+          className="p-0.5 sm:p-1 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg transition-colors shrink-0 disabled:opacity-30 disabled:pointer-events-none"
           title={t('board.scrollRight', locale)}
         >
           <ChevronRight className="w-4 h-4" />
@@ -505,7 +512,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
         {/* Add New Board Button */}
         <button
           onClick={() => onAddBoard()}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium text-blue-400 hover:text-blue-300 hover:bg-blue-600/10 border border-dashed border-blue-500/40 hover:border-blue-400 transition-all shrink-0 ml-1"
+          className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium text-blue-400 hover:text-blue-300 hover:bg-blue-600/10 border border-dashed border-blue-500/40 hover:border-blue-400 transition-all shrink-0 ml-0.5 sm:ml-1"
           title={t('board.newBoardTip', locale)}
         >
           <Plus className="w-3.5 h-3.5" />
@@ -516,7 +523,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
         {boards.some(b => b.isCensored) && onToggleLockSession && (
           <button
             onClick={onToggleLockSession}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ml-1 border shadow-sm ${
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 ml-0.5 sm:ml-1 border shadow-sm ${
               isCensoredUnlocked
                 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25 hover:border-emerald-400'
                 : 'bg-amber-500/15 text-amber-400 border-amber-500/40 hover:bg-amber-500/25 hover:border-amber-400 animate-pulse'
@@ -531,7 +538,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
             <span className="hidden sm:inline">
               {isCensoredUnlocked ? t('board.lockUnlocked', locale) : t('board.lockLocked', locale)}
             </span>
-            <span className="text-[10px] font-mono text-gray-400/90 ml-0.5 px-1 py-0.2 bg-black/40 rounded border border-white/10">
+            <span className="hidden sm:inline text-[10px] font-mono text-gray-400/90 ml-0.5 px-1 py-0.2 bg-black/40 rounded border border-white/10">
               Alt+L
             </span>
           </button>

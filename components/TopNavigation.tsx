@@ -98,11 +98,11 @@ const TopNavigation: React.FC<TopNavigationProps> = ({
   };
 
   return (
-    <header className="absolute top-0 left-0 right-0 z-30 h-[var(--navigation-height)] flex items-center justify-between px-4 py-2.5 bg-gray-950/80 backdrop-blur-md border-b border-gray-800/80 shadow-lg select-none">
+    <header className="fixed top-0 left-0 right-0 z-30 pt-[var(--safe-area-top)] h-[calc(var(--safe-area-top)+var(--navigation-height))] flex items-center justify-between gap-1.5 sm:gap-3 px-2.5 sm:px-4 bg-gray-950/85 backdrop-blur-md border-b border-gray-800/80 shadow-lg select-none">
       {/* Left Section: Logo & Project Switcher */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink">
         {/* Brand Logo */}
-        <div className="flex items-center gap-2 pr-2 border-r border-gray-800/80">
+        <div className="flex items-center gap-2 pr-1.5 sm:pr-2 border-r border-gray-800/80 shrink-0">
           <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 flex items-center justify-center shadow-md">
             <Sparkles className="w-3.5 h-3.5 text-white" />
           </div>
@@ -118,7 +118,7 @@ const TopNavigation: React.FC<TopNavigationProps> = ({
           disabled={isProjectLoading}
           aria-haspopup="menu"
           aria-expanded={projectDropdownOpen}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all shadow-sm cursor-pointer ${
+          className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-xl border text-xs font-medium transition-all shadow-sm cursor-pointer min-w-0 ${
             isProjectLoading
               ? 'bg-blue-950/40 border-blue-500/50 text-blue-200 cursor-wait'
               : projectDropdownOpen
@@ -128,17 +128,17 @@ const TopNavigation: React.FC<TopNavigationProps> = ({
           title={isProjectLoading ? t('nav.statusLoading', locale) : t('nav.projects', locale)}
         >
           {isProjectLoading ? (
-            <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
           ) : (
-            <Folder className="w-3.5 h-3.5 text-blue-400" />
+            <Folder className="w-3.5 h-3.5 text-blue-400 shrink-0" />
           )}
-          <span className="max-w-[140px] truncate font-semibold">
+          <span className="max-w-[84px] sm:max-w-[140px] truncate font-semibold">
             {isProjectLoading
               ? `${currentProject?.name || 'Project'} (${t('nav.statusLoading', locale)})`
               : currentProject?.name || t('nav.projects', locale)}
           </span>
           <ChevronDown
-            className={`w-3 h-3 text-gray-400 transition-transform ${isProjectLoading ? 'opacity-40' : ''} ${
+            className={`w-3 h-3 text-gray-400 transition-transform shrink-0 ${isProjectLoading ? 'opacity-40' : ''} ${
               projectDropdownOpen ? 'rotate-180' : ''
             }`}
           />
@@ -226,72 +226,76 @@ const TopNavigation: React.FC<TopNavigationProps> = ({
       </div>
 
       {/* Center Section: Multi-Modality Switcher & Inspector Trigger */}
-      <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 pointer-events-auto">
-        <div className="flex items-center p-1 bg-gray-900/90 backdrop-blur-md border border-gray-800 rounded-2xl shadow-sm">
+      <div className="md:absolute md:left-1/2 md:-translate-x-1/2 flex items-center shrink-0 pointer-events-auto">
+        <div className="flex items-center p-0.5 sm:p-1 bg-gray-900/90 backdrop-blur-md border border-gray-800 rounded-xl sm:rounded-2xl shadow-sm">
           {/* 1. Text */}
           <button
             onClick={() => onSelectModality?.('text')}
             disabled={isProjectLoading}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-2 md:px-2.5 py-1.5 rounded-lg sm:rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
               activeModality === 'text'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
             }`}
             title={t('modality.text', locale)}
+            aria-label={t('modality.text', locale)}
           >
-            <Type className="w-3.5 h-3.5" />
-            <span>{t('modality.text', locale)}</span>
+            <Type className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">{t('modality.text', locale)}</span>
           </button>
 
           {/* 2. Image */}
           <button
             onClick={() => onSelectModality?.('image')}
             disabled={isProjectLoading}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-2 md:px-2.5 py-1.5 rounded-lg sm:rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
               activeModality === 'image'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
             }`}
             title={t('modality.image', locale)}
+            aria-label={t('modality.image', locale)}
           >
-            <ImageIcon className="w-3.5 h-3.5" />
-            <span>{t('modality.image', locale)}</span>
+            <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">{t('modality.image', locale)}</span>
           </button>
 
           {/* 3. Video */}
           <button
             onClick={() => onSelectModality?.('video')}
             disabled={isProjectLoading}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-2 md:px-2.5 py-1.5 rounded-lg sm:rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
               activeModality === 'video'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
             }`}
             title={t('modality.video', locale)}
+            aria-label={t('modality.video', locale)}
           >
-            <Video className="w-3.5 h-3.5" />
-            <span>{t('modality.video', locale)}</span>
+            <Video className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">{t('modality.video', locale)}</span>
           </button>
 
           {/* 4. Audio */}
           <button
             onClick={() => onSelectModality?.('audio')}
             disabled={isProjectLoading}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-2 md:px-2.5 py-1.5 rounded-lg sm:rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
               activeModality === 'audio'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
             }`}
             title={t('modality.audio', locale)}
+            aria-label={t('modality.audio', locale)}
           >
-            <Volume2 className="w-3.5 h-3.5" />
-            <span>{t('modality.audio', locale)}</span>
+            <Volume2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">{t('modality.audio', locale)}</span>
           </button>
         </div>
       </div>
 
       {/* Right Section: User Avatar & Settings Trigger (Rightmost) */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {user ? (
           <button
             onClick={user.isExpired ? () => handleDirectGoogleLogin(user.email) : onOpenAuthModal}

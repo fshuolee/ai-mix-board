@@ -27,7 +27,9 @@ export const Minimap: React.FC<MinimapProps> = ({
   onZoomOut,
   className,
 }) => {
-  const [isOpen, setIsOpen] = useState(true);
+  const [isOpen, setIsOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
   const [isDragging, setIsDragging] = useState(false);
   const mapRef = useRef<HTMLDivElement>(null);
 
@@ -166,10 +168,11 @@ export const Minimap: React.FC<MinimapProps> = ({
     return (
       <button
         onClick={() => setIsOpen(true)}
-        className={`fixed top-24 z-20 p-2.5 bg-gray-900/90 hover:bg-gray-800 text-gray-300 hover:text-white border border-gray-700/80 rounded-xl shadow-xl backdrop-blur-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 text-xs font-medium ${
-          className || 'right-4'
+        className={`fixed top-[calc(var(--canvas-chrome-height)+0.625rem)] z-20 p-2 sm:p-2.5 bg-gray-900/90 hover:bg-gray-800 text-gray-300 hover:text-white border border-gray-700/80 rounded-xl shadow-xl backdrop-blur-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 text-xs font-medium ${
+          className || 'right-2.5 sm:right-4'
         }`}
         title="開啟畫布小地圖 (Minimap)"
+        aria-label="開啟畫布小地圖"
       >
         <Map className="w-4 h-4 text-blue-400" />
         <span className="hidden sm:inline font-mono text-[11px] text-gray-400">
@@ -181,8 +184,8 @@ export const Minimap: React.FC<MinimapProps> = ({
 
   return (
     <div
-      className={`fixed top-24 z-20 bg-gray-950/92 border border-gray-800/90 rounded-2xl shadow-2xl backdrop-blur-xl select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
-        className || 'right-4'
+      className={`fixed top-[calc(var(--canvas-chrome-height)+3.25rem)] sm:top-[calc(var(--canvas-chrome-height)+0.625rem)] z-20 bg-gray-950/92 border border-gray-800/90 rounded-2xl shadow-2xl backdrop-blur-xl select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
+        className || 'right-2.5 sm:right-4'
       }`}
       onPointerDown={e => e.stopPropagation()}
     >

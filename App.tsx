@@ -3807,7 +3807,7 @@ const App: React.FC = () => {
   }, [currentProject?.id, isLoadingProjectData, isRescueLocked, handleScanLostAssets]);
 
   return (
-    <div className="w-screen h-screen relative select-none overflow-hidden bg-gray-950 font-sans text-gray-100">
+    <div className="w-screen h-dvh relative select-none overflow-hidden bg-gray-950 font-sans text-gray-100">
       {/* Top Navigation Bar */}
       <TopNavigation
         projects={projects}
@@ -4134,37 +4134,19 @@ const App: React.FC = () => {
         )}
       </div>
 
-      {/* Multi-Board Switcher Tabs Bar (Bottom-Left) */}
-      <div className={marqueeBox ? 'pointer-events-none select-none' : ''}>
-        <BoardTabs
-          boards={boards}
-          activeBoardId={currentBoardId}
-          onSelectBoard={handleSelectBoard}
-          onAddBoard={handleAddBoard}
-          onRenameBoard={handleRenameBoard}
-          onDeleteBoard={handleDeleteBoard}
-          onToggleCensoredBoard={handleToggleCensoredBoard}
-          isCensoredUnlocked={isCensoredUnlocked}
-          onToggleLockSession={handleToggleLockSession}
-          allNodes={allNodes}
-          disabled={isProjectBusy}
-          locale={locale}
-        />
-      </div>
-
       <CanvasOverlayStack>
         {/* Floating Canvas Top Model Selector */}
         <div className="pointer-events-auto select-none">
           <button
             onClick={() => setIsModelModalOpen(true)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-gray-900/90 hover:bg-gray-850 border border-gray-700/80 hover:border-gray-600 text-gray-200 hover:text-white shadow-xl backdrop-blur-xl text-xs font-medium transition-all group active:scale-95 cursor-pointer"
+            className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-2xl bg-gray-900/90 hover:bg-gray-850 border border-gray-700/80 hover:border-gray-600 text-gray-200 hover:text-white shadow-xl backdrop-blur-xl text-xs font-medium transition-all group active:scale-95 cursor-pointer"
             title={currentModel.description || currentModel.name}
           >
             <Sparkles className="w-3.5 h-3.5 text-blue-400 group-hover:scale-110 transition-transform shrink-0" />
-            <span className="font-semibold text-white tracking-wide truncate max-w-[160px] sm:max-w-[240px]">
+            <span className="font-semibold text-white tracking-wide truncate max-w-[135px] sm:max-w-[240px]">
               {currentModel.name}
             </span>
-            <span className="text-[10px] font-mono text-gray-400 px-1.5 py-0.5 rounded bg-gray-800/80 border border-gray-700/50">
+            <span className="text-[10px] font-mono text-gray-400 px-1.5 py-0.5 rounded bg-gray-800/80 border border-gray-700/50 shrink-0">
               {currentModel.provider === 'atlascloud' ? 'Atlas' : 'Gemini'}
             </span>
             <ChevronDown className="w-3 h-3 text-gray-400 group-hover:text-gray-200 transition-colors shrink-0" />
@@ -4184,47 +4166,75 @@ const App: React.FC = () => {
         />
       </CanvasOverlayStack>
 
-      {/* Floating Bottom Right Action Bar */}
-      {!isCurrentBoardLocked && (
+      {/* Unified Bottom Dock: Multi-Board Switcher (Left) + Primary Generate CTA (Right) */}
+      <div
+        className={`fixed bottom-0 left-0 z-20 flex items-end justify-between gap-2 sm:gap-3 px-2.5 sm:px-6 pt-1 pb-[calc(0.75rem+var(--safe-area-bottom))] sm:pb-6 pointer-events-none transition-all duration-300 ${
+          isInspectorOpen ? 'right-0 md:right-[384px]' : 'right-0'
+        } ${marqueeBox ? 'select-none' : ''}`}
+      >
         <div
-          className={`fixed bottom-6 z-20 flex items-center gap-3 transition-all duration-300 ${
-            isInspectorOpen ? 'right-[336px] sm:right-[404px]' : 'right-6'
-          } ${
-            marqueeBox ? 'pointer-events-none select-none' : ''
+          className={`min-w-0 flex-1 flex items-center ${
+            marqueeBox ? 'pointer-events-none select-none' : 'pointer-events-auto'
           }`}
-          onPointerDown={e => e.stopPropagation()}
         >
-          {/* Primary Generate Floating CTA */}
-          <button
-            onClick={handleExecute}
-            disabled={isProjectBusy || selectedNodeIds.size === 0}
-            className={`px-5 py-3 text-white font-medium rounded-2xl shadow-2xl transition-all duration-200 flex items-center gap-2 text-xs select-none ${
-              selectedNodeIds.size > 0
-                ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 shadow-blue-600/30 border border-blue-400/30 active:scale-95 cursor-pointer'
-                : 'bg-gray-900/80 border border-gray-800 text-gray-500 cursor-not-allowed opacity-60'
-            }`}
-            title={
-              selectedNodeIds.size === 0
-                ? '選取畫布上的節點後即可進行 AI 生成 (Shift+Enter)'
-                : '以 Gemini 進行合成生成 (Shift+Enter)'
-            }
-            aria-label="Generate from selected nodes"
-          >
-            <Sparkles className={`w-4 h-4 ${selectedNodeIds.size > 0 ? 'text-amber-300' : 'text-gray-500'}`} />
-            <span>
-              {selectedNodeIds.size === 0
-                ? '生成'
-                : `生成 (${selectedNodeIds.size})`}
-            </span>
-            {activeJobCount > 0 && (
-              <span className="flex items-center gap-1 ml-1 px-2 py-0.5 rounded-full bg-blue-500/25 text-blue-200 text-[10px] font-mono border border-blue-400/30 shadow-sm animate-pulse">
-                <Loader2 className="w-3 h-3 animate-spin text-blue-300" />
-                <span>{activeJobCount} 處理中</span>
-              </span>
-            )}
-          </button>
+          <BoardTabs
+            embedded
+            boards={boards}
+            activeBoardId={currentBoardId}
+            onSelectBoard={handleSelectBoard}
+            onAddBoard={handleAddBoard}
+            onRenameBoard={handleRenameBoard}
+            onDeleteBoard={handleDeleteBoard}
+            onToggleCensoredBoard={handleToggleCensoredBoard}
+            isCensoredUnlocked={isCensoredUnlocked}
+            onToggleLockSession={handleToggleLockSession}
+            allNodes={allNodes}
+            disabled={isProjectBusy}
+            locale={locale}
+          />
         </div>
-      )}
+
+        {/* Floating Bottom Right Action Bar */}
+        {!isCurrentBoardLocked && (
+          <div
+            className={`shrink-0 flex items-center gap-3 ${
+              marqueeBox ? 'pointer-events-none select-none' : 'pointer-events-auto'
+            }`}
+            onPointerDown={e => e.stopPropagation()}
+          >
+            {/* Primary Generate Floating CTA */}
+            <button
+              onClick={handleExecute}
+              disabled={isProjectBusy || selectedNodeIds.size === 0}
+              className={`px-3.5 sm:px-5 py-2.5 sm:py-3 text-white font-medium rounded-2xl shadow-2xl transition-all duration-200 flex items-center gap-1.5 sm:gap-2 text-xs whitespace-nowrap select-none ${
+                selectedNodeIds.size > 0
+                  ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 shadow-blue-600/30 border border-blue-400/30 active:scale-95 cursor-pointer'
+                  : 'bg-gray-900/80 border border-gray-800 text-gray-500 cursor-not-allowed opacity-60'
+              }`}
+              title={
+                selectedNodeIds.size === 0
+                  ? '選取畫布上的節點後即可進行 AI 生成 (Shift+Enter)'
+                  : '以 Gemini 進行合成生成 (Shift+Enter)'
+              }
+              aria-label="Generate from selected nodes"
+            >
+              <Sparkles className={`w-4 h-4 shrink-0 ${selectedNodeIds.size > 0 ? 'text-amber-300' : 'text-gray-500'}`} />
+              <span>
+                {selectedNodeIds.size === 0
+                  ? '生成'
+                  : `生成 (${selectedNodeIds.size})`}
+              </span>
+              {activeJobCount > 0 && (
+                <span className="flex items-center gap-1 ml-0.5 sm:ml-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-blue-500/25 text-blue-200 text-[10px] font-mono border border-blue-400/30 shadow-sm animate-pulse">
+                  <Loader2 className="w-3 h-3 animate-spin text-blue-300" />
+                  <span className="hidden sm:inline">{activeJobCount} 處理中</span>
+                  <span className="sm:hidden">{activeJobCount}</span>
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Orphan-asset step of node deletion: cancel keeps everything, or remove nodes with / without trashing files */}
       {orphanAssetModal && (
@@ -4339,7 +4349,7 @@ const App: React.FC = () => {
           setView(newView);
           setViewports(prev => ({ ...prev, [currentBoardId]: newView }));
         }}
-        className={`transition-all duration-300 ${isInspectorOpen ? 'right-[332px] sm:right-[396px]' : 'right-4'}`}
+        className={`transition-all duration-300 ${isInspectorOpen ? 'right-2.5 md:right-[396px]' : 'right-2.5 sm:right-4'}`}
       />
 
       {/* Hidden File Input for Canvas Context Menu */}
@@ -4502,8 +4512,8 @@ const App: React.FC = () => {
       {/* Canvas Side Parameters Drawer Arrow Toggle Button */}
       <button
         onClick={handleToggleInspector}
-        className={`fixed top-1/2 -translate-y-1/2 z-50 flex items-center justify-center w-6 h-12 rounded-l-xl bg-gray-900/90 hover:bg-gray-800 border border-r-0 border-gray-700/80 text-gray-400 hover:text-white shadow-2xl backdrop-blur-md transition-all duration-300 active:scale-95 cursor-pointer ${
-          isInspectorOpen ? 'right-80 sm:right-96' : 'right-0'
+        className={`fixed top-1/2 -translate-y-1/2 z-50 items-center justify-center w-6 h-12 rounded-l-xl bg-gray-900/90 hover:bg-gray-800 border border-r-0 border-gray-700/80 text-gray-400 hover:text-white shadow-2xl backdrop-blur-md transition-all duration-300 active:scale-95 cursor-pointer ${
+          isInspectorOpen ? 'hidden md:flex md:right-96' : 'flex right-0'
         }`}
         title={isInspectorOpen ? '收合參數面板 (Inspector)' : '展開參數面板 (Inspector)'}
         aria-label="Toggle parameter inspector"

@@ -134,12 +134,12 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
 
   return (
     <div
-      className="fixed top-[var(--navigation-height)] left-0 right-0 z-30 h-[var(--subtoolbar-height)] px-4 bg-gray-950/85 backdrop-blur-xl border-b border-gray-800/80 shadow-sm flex items-center justify-between select-none pointer-events-auto overflow-visible"
+      className="fixed top-[calc(var(--safe-area-top)+var(--navigation-height))] left-0 right-0 z-30 h-[var(--subtoolbar-height)] px-2 sm:px-4 bg-gray-950/85 backdrop-blur-xl border-b border-gray-800/80 shadow-sm flex items-center justify-between select-none pointer-events-auto overflow-visible"
       onPointerDown={e => e.stopPropagation()}
     >
       {/* Left side: Main Unified Toolbar Grouping */}
       {/* Groups: [Undo, Redo] | [Text, Asset] | [Size] | [Align] | [Clear Canvas] | [Download] */}
-      <div className="flex items-center gap-1.5 overflow-visible">
+      <div className="flex items-center gap-1 sm:gap-1.5 overflow-visible">
         {/* GROUP 1: Undo, Redo */}
         <div className="flex items-center gap-0.5">
           <button
@@ -240,7 +240,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
           </button>
 
           {showSizeMenu && (
-            <div className="absolute top-full left-0 mt-1.5 w-60 bg-gray-900 border border-gray-700 rounded-xl shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
+            <div className="absolute top-full left-0 mt-1.5 w-60 max-w-[calc(100vw-1rem)] bg-gray-900 border border-gray-700 rounded-xl shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
               <div className="px-2.5 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider border-b border-gray-800 mb-1 flex items-center justify-between">
                 <span>{t('context.dimensions', locale)}</span>
                 <span className="text-[10px] text-purple-400/80 font-mono">
@@ -350,7 +350,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
           </button>
 
           {showAlignMenu && (
-            <div className="absolute top-full left-0 mt-1.5 p-2 bg-gray-900/95 backdrop-blur-xl border border-gray-700 rounded-xl shadow-2xl space-y-2 min-w-[210px] animate-in fade-in zoom-in-95 duration-100 z-50">
+            <div className="absolute top-full left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 mt-1.5 p-2 bg-gray-900/95 backdrop-blur-xl border border-gray-700 rounded-xl shadow-2xl space-y-2 min-w-[210px] max-w-[calc(100vw-1rem)] animate-in fade-in zoom-in-95 duration-100 z-50">
               {/* Auto Arrange Options */}
               {onAutoArrange && (
                 <div>
@@ -558,7 +558,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
             </button>
 
             {downloadDropdownOpen && (
-              <div className="absolute top-full left-0 mt-1.5 w-56 bg-gray-900 border border-gray-700 rounded-xl shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
+              <div className="absolute top-full right-0 sm:left-0 sm:right-auto mt-1.5 w-56 max-w-[calc(100vw-1rem)] bg-gray-900 border border-gray-700 rounded-xl shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
                 <div className="px-2.5 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider border-b border-gray-800 mb-1">
                   {t('nav.exportMenu', locale)}
                 </div>
