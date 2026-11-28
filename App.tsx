@@ -440,6 +440,8 @@ const App: React.FC = () => {
     return boards.find(b => b.id === currentBoardId) || boards[0];
   }, [boards, currentBoardId]);
   const isCurrentBoardCensored = Boolean(currentBoard?.isCensored);
+  const isCurrentBoardCensoredRef = useRef<boolean>(isCurrentBoardCensored);
+  isCurrentBoardCensoredRef.current = isCurrentBoardCensored;
 
   // Censored Canvas & Sensitive Protection State
   const [projectPassword, setProjectPassword] = useState<string>('');
@@ -1208,8 +1210,13 @@ const App: React.FC = () => {
     }
   };
 
+  const isCoarsePointerDevice = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+
   const handleUnlockCensored = useCallback((enteredPassword: string): boolean => {
-    if (document.hidden || !document.hasFocus()) return false;
+    if (document.hidden || (!isCoarsePointerDevice() && !document.hasFocus())) return false;
     const curPassword = projectPasswordRef.current;
     if (!curPassword || enteredPassword.trim() === curPassword.trim()) {
       setIsCensoredUnlocked(true);
@@ -1230,8 +1237,9 @@ const App: React.FC = () => {
       await saveProjectPasswordToSheet(token, proj.spreadsheetId, trimmed);
     }
     // A save finishing after focus loss must not undo the automatic lock.
+    const hasActiveFocus = isCoarsePointerDevice() || document.hasFocus();
     const canUnlock = lockVersion === censoredLockVersionRef.current &&
-      proj?.id === currentProjectRef.current?.id && !document.hidden && document.hasFocus();
+      proj?.id === currentProjectRef.current?.id && !document.hidden && hasActiveFocus;
     setIsCensoredUnlocked(canUnlock);
     showToast(canUnlock ? '專案保護密碼已儲存並解鎖' : '專案保護密碼已儲存，請重新解鎖', 'success');
   };
@@ -1239,25 +1247,32 @@ const App: React.FC = () => {
   const lockCensoredSession = useCallback(() => {
     censoredLockVersionRef.current += 1;
     isCensoredUnlockedRef.current = false;
-    isCurrentBoardLockedRef.current = isCurrentBoardCensored;
+    isCurrentBoardLockedRef.current = isCurrentBoardCensoredRef.current;
     isRescueLockedRef.current = boardsRef.current.some(board => board.isCensored);
     setIsCensoredUnlocked(false);
     setIsUnlockModalOpen(false);
     setIsPasswordModalOpen(false);
     setInfoModalNode(null);
     setIsRescueModalOpen(false);
-  }, [isCurrentBoardCensored]);
+  }, []);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.hidden) lockCensoredSession();
     };
-    window.addEventListener('blur', lockCensoredSession);
+    const handleWindowBlur = () => {
+      // On touch/mobile devices (coarse pointer), dismissing the virtual keyboard or
+      // password autofill sheet fires window.blur even while the user stays on the page.
+      // Switching apps/tabs on mobile reliably triggers visibilitychange (document.hidden) / pagehide.
+      if (isCoarsePointerDevice()) return;
+      lockCensoredSession();
+    };
+    window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('pagehide', lockCensoredSession);
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    if (document.hidden || !document.hasFocus()) lockCensoredSession();
+    if (document.hidden || (!isCoarsePointerDevice() && !document.hasFocus())) lockCensoredSession();
     return () => {
-      window.removeEventListener('blur', lockCensoredSession);
+      window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('pagehide', lockCensoredSession);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
