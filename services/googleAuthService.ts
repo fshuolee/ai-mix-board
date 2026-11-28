@@ -45,7 +45,8 @@ export function setCustomClientId(clientId: string): void {
 }
 
 /**
- * Schedule a proactive background refresh before the token expires
+ * Schedule a proactive background refresh (local gcloud only) or clean expiry notification.
+ * IMPORTANT: Never opens a GIS popup window from a background timer.
  */
 function scheduleTokenRefresh(expiresAt: number) {
   if (refreshTimer) {
@@ -55,18 +56,31 @@ function scheduleTokenRefresh(expiresAt: number) {
   const timeUntilExpiry = expiresAt - Date.now();
   if (timeUntilExpiry <= 0) return;
 
-  // Refresh 5 minutes before expiry, or 20% before expiry if remaining time is small
-  const leadTime = timeUntilExpiry > 6 * 60 * 1000
-    ? 5 * 60 * 1000
-    : Math.max(5000, Math.floor(timeUntilExpiry * 0.2));
+  if (isLocalEnvironment()) {
+    // Local gcloud refresh is a pure HTTP call (no popup): refresh proactively before expiry
+    const leadTime = timeUntilExpiry > 6 * 60 * 1000
+      ? 5 * 60 * 1000
+      : Math.max(5000, Math.floor(timeUntilExpiry * 0.2));
+    const delay = Math.max(3000, timeUntilExpiry - leadTime);
 
-  const delay = Math.max(3000, timeUntilExpiry - leadTime);
-
-  refreshTimer = setTimeout(() => {
-    refreshGoogleToken().catch(err => {
-      console.warn('Proactive background token refresh failed:', err);
-    });
-  }, delay);
+    refreshTimer = setTimeout(() => {
+      refreshGoogleToken().catch(err => {
+        console.warn('Proactive background token refresh failed:', err);
+      });
+    }, delay);
+  } else {
+    // On web (GIS), there is no silent iframe refresh; mark expired right when the token lapses
+    // so the UI shows the 1-click reconnect state without ever spawning background popups.
+    refreshTimer = setTimeout(() => {
+      if (currentUser && currentUser.expiresAt <= Date.now() && !currentUser.isExpired) {
+        currentUser = { ...currentUser, isExpired: true };
+        try {
+          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(currentUser));
+        } catch {}
+        notifyListeners();
+      }
+    }, timeUntilExpiry + 500);
+  }
 }
 
 // Initialize user from storage on load - PRESERVE user info and never nuke storage on startup
@@ -249,69 +263,13 @@ export async function fetchGoogleProfile(
 }
 
 /**
- * Request GIS Token silently (WITHOUT opening a popup window)
- * Uses prompt: 'none'. If user interaction is required, GIS triggers error_callback immediately.
- */
-function requestGISTokenSilent(
-  clientId: string,
-  hintEmail?: string
-): Promise<{ accessToken: string; expiresIn: number }> {
-  return new Promise((resolve, reject) => {
-    if (!window.google?.accounts?.oauth2) {
-      reject(new Error('Google Identity Services SDK 尚未就緒'));
-      return;
-    }
-
-    let isDone = false;
-    const timer = setTimeout(() => {
-      if (!isDone) {
-        isDone = true;
-        reject(new Error('GIS 背景靜默重新整理逾時'));
-      }
-    }, 4000);
-
-    try {
-      const client = window.google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: SCOPES,
-        hint: hintEmail,
-        callback: (response: any) => {
-          if (isDone) return;
-          isDone = true;
-          clearTimeout(timer);
-          if (response.error) {
-            reject(new Error(response.error_description || response.error));
-            return;
-          }
-          const expiresIn = Number(response.expires_in) || 3600;
-          resolve({ accessToken: response.access_token, expiresIn });
-        },
-        error_callback: (err: any) => {
-          if (isDone) return;
-          isDone = true;
-          clearTimeout(timer);
-          reject(new Error(err?.message || 'GIS 靜默重新整理失敗'));
-        },
-      });
-
-      // prompt: 'none' NEVER opens an interactive popup window.
-      client.requestAccessToken({
-        prompt: 'none',
-        hint: hintEmail,
-      });
-    } catch (e) {
-      if (!isDone) {
-        isDone = true;
-        clearTimeout(timer);
-        reject(e);
-      }
-    }
-  });
-}
-
-/**
  * Refresh Google Access Token in the background.
- * Deduplicates concurrent calls and NEVER opens an interactive popup window.
+ * Deduplicates concurrent calls and NEVER opens a popup window.
+ *
+ * Note: Google Identity Services (GIS) Token Client `requestAccessToken` ALWAYS
+ * opens a browser popup window — even with `prompt: 'none'`. Therefore background
+ * refresh only uses popup-free local gcloud refresh, and otherwise marks the session
+ * as expired so the user can reconnect with a single explicit click.
  */
 export async function refreshGoogleToken(): Promise<string | null> {
   // If an interactive sign-in popup is already in progress, do not interfere
@@ -325,7 +283,7 @@ export async function refreshGoogleToken(): Promise<string | null> {
 
   isRefreshingPromise = (async () => {
     try {
-      // 1. If in local environment, attempt gcloud auto-token first
+      // 1. If in local environment, attempt popup-free gcloud HTTP token refresh
       if (isLocalEnvironment()) {
         try {
           const gcloudRes = await tryFetchLocalGcloudToken();
@@ -337,25 +295,9 @@ export async function refreshGoogleToken(): Promise<string | null> {
         }
       }
 
-      // 2. Try GIS silent refresh if clientId & user are available
-      const user = currentUser;
-      const clientId = getCustomClientId();
-      if (clientId && user?.email) {
-        const gisReady = await waitForGIS(2000);
-        if (gisReady && window.google?.accounts?.oauth2) {
-          try {
-            const res = await requestGISTokenSilent(clientId, user.email);
-            if (res.accessToken) {
-              const updatedProfile = await fetchGoogleProfile(res.accessToken, res.expiresIn, 'gis');
-              return updatedProfile.accessToken;
-            }
-          } catch (gisErr) {
-            // Silent refresh requires user interaction - completely normal, do not popup
-          }
-        }
-      }
-
-      // 3. If refresh could not complete silently, mark user as expired but preserve their identity
+      // 2. On web, do NOT call GIS requestAccessToken({ prompt: 'none' }) in background,
+      // as GIS Token Client spawns a real popup window and causes cascading popups when expired.
+      // Mark user as expired while preserving identity so the UI offers a single-click reconnect.
       if (currentUser && !currentUser.isExpired) {
         currentUser = { ...currentUser, isExpired: true };
         try {
@@ -521,6 +463,7 @@ export async function handleOAuthCallback(): Promise<{ success: boolean; profile
 
 let activePopupPromise: Promise<GoogleUserProfile> | null = null;
 let isAuthPopupActive = false;
+let popupCooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function isAuthPopupInProgress(): boolean {
   return isAuthPopupActive || activePopupPromise !== null;
@@ -528,7 +471,7 @@ export function isAuthPopupInProgress(): boolean {
 
 /**
  * 4. Login using Google Identity Services (GIS) Token Client popup
- * Guaranteed single popup: deduplicates concurrent calls and prevents secondary popups.
+ * Guaranteed single popup: deduplicates concurrent calls until full profile fetch completes.
  */
 export function signInWithGooglePopup(customClientId?: string, hintEmail?: string): Promise<GoogleUserProfile> {
   // If a popup is ALREADY active, reuse the existing promise to prevent multiple windows
@@ -550,16 +493,24 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
     return Promise.reject(new Error('Google Identity Services SDK 載入中，請稍候重試。'));
   }
 
+  if (popupCooldownTimer) {
+    clearTimeout(popupCooldownTimer);
+    popupCooldownTimer = null;
+  }
   isAuthPopupActive = true;
 
   activePopupPromise = new Promise((resolve, reject) => {
     let settled = false;
 
-    const cleanup = () => {
+    const finish = () => {
       activePopupPromise = null;
-      // Retain popup active flag for 1.5s so window focus events right after popup close don't trigger secondary auth checks
-      setTimeout(() => {
+      // Retain popup active flag briefly so window focus events right after popup close don't trigger secondary auth checks
+      if (popupCooldownTimer) {
+        clearTimeout(popupCooldownTimer);
+      }
+      popupCooldownTimer = setTimeout(() => {
         isAuthPopupActive = false;
+        popupCooldownTimer = null;
       }, 1500);
     };
 
@@ -571,10 +522,10 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
         callback: async (response: any) => {
           if (settled) return;
           settled = true;
-          cleanup();
 
           if (response.error) {
             console.error('Google Auth Error:', response);
+            finish();
             reject(new Error(response.error_description || response.error));
             return;
           }
@@ -582,15 +533,17 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
           try {
             const expiresIn = Number(response.expires_in) || 3600;
             const profile = await fetchGoogleProfile(response.access_token, expiresIn, 'gis');
+            finish();
             resolve(profile);
           } catch (fetchErr) {
+            finish();
             reject(fetchErr);
           }
         },
         error_callback: (err: any) => {
           if (settled) return;
           settled = true;
-          cleanup();
+          finish();
           reject(new Error(err?.message || 'Google 登入失敗或已取消'));
         },
       });
@@ -603,7 +556,7 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
     } catch (err: any) {
       if (!settled) {
         settled = true;
-        cleanup();
+        finish();
         reject(err);
       }
     }

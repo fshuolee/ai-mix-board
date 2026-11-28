@@ -403,10 +403,19 @@ const App: React.FC = () => {
   });
 
   const canvasRef = useRef<HTMLDivElement>(null);
+  const [touchCanvasMode, setTouchCanvasMode] = useState<'pan' | 'select'>('pan');
+  const touchCanvasModeRef = useRef<'pan' | 'select'>(touchCanvasMode);
+  touchCanvasModeRef.current = touchCanvasMode;
+  const activeTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const dragInfoRef = useRef<{
     type: 'pan' | 'drag_node' | 'marquee';
     startX: number;
     startY: number;
+    originX?: number;
+    originY?: number;
+    moved?: boolean;
+    isTouchPan?: boolean;
     curX?: number;
     curY?: number;
     isShift?: boolean;
@@ -1424,6 +1433,26 @@ const App: React.FC = () => {
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     if (isProjectBusyRef.current) return;
 
+    // Multi-touch tracking for pinch-to-zoom & 2-finger pan on mobile/tablet
+    if (e.pointerType === 'touch') {
+      activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchPointersRef.current.size === 2) {
+        const pts = Array.from(activeTouchPointersRef.current.values());
+        pinchStateRef.current = {
+          dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+        };
+        dragInfoRef.current = null;
+        setMarqueeBox(null);
+        setIsPanning(true);
+        return;
+      }
+      if (activeTouchPointersRef.current.size > 2) {
+        return;
+      }
+    }
+
     // Pan mode with spacebar (any mouse button), middle mouse (button 1), or right click (button 2)
     if (isSpacePressedRef.current || e.button === 1 || e.button === 2) {
       try {
@@ -1441,8 +1470,12 @@ const App: React.FC = () => {
     if ((e.target as HTMLElement).closest('.node-renderer')) return;
 
     if (e.button === 0) {
-      if (isCurrentBoardLockedRef.current) {
-        // In locked read-only mode, left click drag pans canvas instead of selecting nodes
+      const shouldPanEmptyCanvas =
+        isCurrentBoardLockedRef.current ||
+        (e.pointerType === 'touch' && touchCanvasModeRef.current === 'pan');
+
+      if (shouldPanEmptyCanvas) {
+        // In locked read-only mode or mobile Pan mode, single-finger drag pans canvas
         try {
           (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
         } catch {}
@@ -1450,6 +1483,10 @@ const App: React.FC = () => {
           type: 'pan',
           startX: e.clientX,
           startY: e.clientY,
+          originX: e.clientX,
+          originY: e.clientY,
+          moved: false,
+          isTouchPan: e.pointerType === 'touch',
         };
         setIsPanning(true);
         return;
@@ -1484,6 +1521,21 @@ const App: React.FC = () => {
   }, []);
 
   const handleNodeDragStart = useCallback((e: React.PointerEvent, nodeId: string) => {
+    if (e.pointerType === 'touch') {
+      activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchPointersRef.current.size >= 2) {
+        const pts = Array.from(activeTouchPointersRef.current.values());
+        pinchStateRef.current = {
+          dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+        };
+        dragInfoRef.current = null;
+        setMarqueeBox(null);
+        setIsPanning(true);
+        return;
+      }
+    }
     if (isSpacePressedRef.current || isCurrentBoardLockedRef.current) return;
     const currentSelected = selectedNodeIdsRef.current;
     let targetSelection: Set<string>;
@@ -1529,6 +1581,13 @@ const App: React.FC = () => {
     const dy = pos.clientY - drag.startY;
 
     if (drag.type === 'pan') {
+      if (
+        drag.originX !== undefined &&
+        drag.originY !== undefined &&
+        Math.hypot(pos.clientX - drag.originX, pos.clientY - drag.originY) >= 6
+      ) {
+        drag.moved = true;
+      }
       const curView = viewRef.current;
       const newView = { ...curView, x: curView.x + dx, y: curView.y + dy };
       viewRef.current = newView;
@@ -1611,25 +1670,90 @@ const App: React.FC = () => {
     }
   }, []);
 
+  const handleTouchPinchMove = useCallback((pointerId: number, clientX: number, clientY: number): boolean => {
+    if (!activeTouchPointersRef.current.has(pointerId)) return false;
+    activeTouchPointersRef.current.set(pointerId, { x: clientX, y: clientY });
+
+    if (activeTouchPointersRef.current.size < 2 || !pinchStateRef.current || !canvasRef.current) {
+      return activeTouchPointersRef.current.size >= 2;
+    }
+
+    const pts = Array.from(activeTouchPointersRef.current.values());
+    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    const midX = (pts[0].x + pts[1].x) / 2;
+    const midY = (pts[0].y + pts[1].y) / 2;
+
+    const prev = pinchStateRef.current;
+    const scale = prev.dist > 1 ? dist / prev.dist : 1;
+    const curView = viewRef.current;
+    const newZoom = Math.min(5, Math.max(0.1, curView.zoom * scale));
+    const ratio = newZoom / curView.zoom;
+
+    const rect = canvasRef.current.getBoundingClientRect();
+    const prevRelX = prev.midX - rect.left;
+    const prevRelY = prev.midY - rect.top;
+    const curRelX = midX - rect.left;
+    const curRelY = midY - rect.top;
+
+    const newView: ViewportState = {
+      x: curRelX - (prevRelX - curView.x) * ratio,
+      y: curRelY - (prevRelY - curView.y) * ratio,
+      zoom: newZoom,
+    };
+    viewRef.current = newView;
+    setView(newView);
+    pinchStateRef.current = { dist, midX, midY };
+    return true;
+  }, []);
+
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
+      if (e.pointerType === 'touch' && handleTouchPinchMove(e.pointerId, e.clientX, e.clientY)) {
+        return;
+      }
       if (!dragInfoRef.current) return;
       pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
       if (rafIdRef.current === null) {
         rafIdRef.current = requestAnimationFrame(processPointerMove);
       }
     },
-    [processPointerMove]
+    [processPointerMove, handleTouchPinchMove]
   );
 
   const handlePointerUp = useCallback(
-    (e?: React.PointerEvent) => {
+    (e?: React.PointerEvent | PointerEvent) => {
       if (e && canvasRef.current && typeof e.pointerId === 'number') {
         try {
           if (canvasRef.current.hasPointerCapture?.(e.pointerId)) {
             canvasRef.current.releasePointerCapture(e.pointerId);
           }
         } catch {}
+      }
+
+      if (e && e.pointerType === 'touch') {
+        activeTouchPointersRef.current.delete(e.pointerId);
+        if (pinchStateRef.current) {
+          if (activeTouchPointersRef.current.size < 2) {
+            pinchStateRef.current = null;
+            setViewports(prev => ({ ...prev, [currentBoardIdRef.current]: viewRef.current }));
+            if (activeTouchPointersRef.current.size === 1) {
+              const remaining = Array.from(activeTouchPointersRef.current.values())[0];
+              dragInfoRef.current = {
+                type: 'pan',
+                startX: remaining.x,
+                startY: remaining.y,
+                originX: remaining.x,
+                originY: remaining.y,
+                moved: true,
+                isTouchPan: true,
+              };
+              return;
+            }
+            setIsPanning(false);
+            dragInfoRef.current = null;
+          }
+          return;
+        }
       }
 
       if (rafIdRef.current !== null) {
@@ -1640,7 +1764,12 @@ const App: React.FC = () => {
 
       const lastDrag = dragInfoRef.current;
       if (lastDrag?.type === 'pan') {
-        setViewports(prev => ({ ...prev, [currentBoardIdRef.current]: viewRef.current }));
+        if (lastDrag.isTouchPan && !lastDrag.moved) {
+          // Quick tap on empty canvas in mobile pan mode clears node selection
+          setSelectedNodeIds(new Set());
+        } else {
+          setViewports(prev => ({ ...prev, [currentBoardIdRef.current]: viewRef.current }));
+        }
       } else if (lastDrag?.type === 'drag_node') {
         if (lastDrag.currentPositions) {
           const finalPositions = lastDrag.currentPositions;
@@ -1695,24 +1824,29 @@ const App: React.FC = () => {
   // Global pointer event handlers ensuring drag gestures are silky smooth and never lost
   useEffect(() => {
     const handleGlobalPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' && handleTouchPinchMove(e.pointerId, e.clientX, e.clientY)) {
+        return;
+      }
       if (!dragInfoRef.current) return;
       pointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
       if (rafIdRef.current === null) {
         rafIdRef.current = requestAnimationFrame(processPointerMove);
       }
     };
-    const handleGlobalPointerUp = () => {
-      if (dragInfoRef.current) {
-        handlePointerUp();
+    const handleGlobalPointerUp = (e: PointerEvent) => {
+      if (dragInfoRef.current || pinchStateRef.current || activeTouchPointersRef.current.has(e.pointerId)) {
+        handlePointerUp(e);
       }
     };
     window.addEventListener('pointermove', handleGlobalPointerMove, { passive: true });
     window.addEventListener('pointerup', handleGlobalPointerUp);
+    window.addEventListener('pointercancel', handleGlobalPointerUp);
     return () => {
       window.removeEventListener('pointermove', handleGlobalPointerMove);
       window.removeEventListener('pointerup', handleGlobalPointerUp);
+      window.removeEventListener('pointercancel', handleGlobalPointerUp);
     };
-  }, [processPointerMove, handlePointerUp]);
+  }, [processPointerMove, handlePointerUp, handleTouchPinchMove]);
 
   // Canvas Native Wheel & Pinch-to-Zoom / Pan Handler with { passive: false }
   // Attaching directly with { passive: false } guarantees that e.preventDefault()
@@ -3902,6 +4036,8 @@ const App: React.FC = () => {
         onDeselectAll={() => setSelectedNodeIds(new Set())}
         onDownloadSelected={handleDownloadSelectedNodes}
         onRetrySelectedErrors={handleRetrySelectedErrorNodes}
+        touchCanvasMode={touchCanvasMode}
+        onToggleTouchCanvasMode={() => setTouchCanvasMode(prev => (prev === 'pan' ? 'select' : 'pan'))}
         locale={locale}
       />
 
@@ -3918,6 +4054,7 @@ const App: React.FC = () => {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onDoubleClick={handleCanvasDoubleClick}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}

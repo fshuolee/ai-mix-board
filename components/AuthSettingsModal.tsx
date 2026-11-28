@@ -186,12 +186,14 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
     setIsRefreshing(true);
     setError(null);
     try {
-      const token = await refreshGoogleToken();
-      if (token) {
-        onAuthChange();
-      } else {
-        await handleGooglePopupSignIn();
+      if (isLocalEnvironment()) {
+        const token = await refreshGoogleToken();
+        if (token) {
+          onAuthChange();
+          return;
+        }
       }
+      await handleGooglePopupSignIn();
     } catch (err: any) {
       setError(err.message || '重新整理連線失敗');
     } finally {

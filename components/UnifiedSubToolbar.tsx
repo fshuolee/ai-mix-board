@@ -20,6 +20,8 @@ import {
   AlignVerticalDistributeCenter,
   Ruler,
   Bookmark,
+  Hand,
+  BoxSelect,
 } from 'lucide-react';
 import { CanvasNode } from '../types';
 import { getDefaultNodeSize } from '../services/nodeSizingService';
@@ -58,6 +60,10 @@ export interface UnifiedSubToolbarProps {
   onDownloadSelected?: () => void;
   onRetrySelectedErrors?: () => void;
 
+  // Touch canvas interaction mode (pan vs marquee select)
+  touchCanvasMode?: 'pan' | 'select';
+  onToggleTouchCanvasMode?: () => void;
+
   locale?: Locale;
 }
 
@@ -91,6 +97,9 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
   onDeselectAll,
   onDownloadSelected,
   onRetrySelectedErrors,
+
+  touchCanvasMode = 'pan',
+  onToggleTouchCanvasMode,
 
   locale = 'zh-TW',
 }) => {
@@ -134,18 +143,18 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
 
   return (
     <div
-      className="fixed top-[calc(var(--safe-area-top)+var(--navigation-height))] left-0 right-0 z-30 h-[var(--subtoolbar-height)] px-2 sm:px-4 bg-gray-950/85 backdrop-blur-xl border-b border-gray-800/80 shadow-sm flex items-center justify-between select-none pointer-events-auto overflow-visible"
+      className="fixed top-[calc(var(--safe-area-top)+var(--navigation-height))] left-0 right-0 z-30 h-[var(--subtoolbar-height)] px-1.5 sm:px-4 bg-gray-950/85 backdrop-blur-xl border-b border-gray-800/80 shadow-sm flex items-center justify-between gap-1 select-none pointer-events-auto overflow-visible"
       onPointerDown={e => e.stopPropagation()}
     >
       {/* Left side: Main Unified Toolbar Grouping */}
       {/* Groups: [Undo, Redo] | [Text, Asset] | [Size] | [Align] | [Clear Canvas] | [Download] */}
-      <div className="flex items-center gap-1 sm:gap-1.5 overflow-visible">
+      <div className="flex items-center gap-0.5 sm:gap-1.5 overflow-visible min-w-0">
         {/* GROUP 1: Undo, Redo */}
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0 sm:gap-0.5">
           <button
             onClick={isLocked ? undefined : onUndo}
             disabled={!canUndo || isLoading || isLocked}
-            className={`p-1.5 rounded-lg transition-colors ${
+            className={`p-1 sm:p-1.5 rounded-lg transition-colors ${
               !canUndo || isLoading || isLocked
                 ? 'opacity-30 cursor-not-allowed text-gray-500'
                 : 'text-gray-400 hover:text-white hover:bg-gray-850'
@@ -157,7 +166,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
           <button
             onClick={isLocked ? undefined : onRedo}
             disabled={!canRedo || isLoading || isLocked}
-            className={`p-1.5 rounded-lg transition-colors ${
+            className={`p-1 sm:p-1.5 rounded-lg transition-colors ${
               !canRedo || isLoading || isLocked
                 ? 'opacity-30 cursor-not-allowed text-gray-500'
                 : 'text-gray-400 hover:text-white hover:bg-gray-850'
@@ -169,14 +178,14 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
         </div>
 
         {/* Divider */}
-        <div className="w-px h-4 bg-gray-800 mx-0.5 shrink-0" />
+        <div className="w-px h-4 bg-gray-800 mx-0 sm:mx-0.5 shrink-0" />
 
         {/* GROUP 2: Text, Asset (Image) */}
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0 sm:gap-0.5">
           <button
             onClick={isLocked ? undefined : onAddTextNode}
             disabled={isLoading || isLocked}
-            className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+            className={`p-1 sm:p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
               isLoading || isLocked
                 ? 'opacity-30 cursor-not-allowed text-gray-500'
                 : 'text-gray-400 hover:text-white hover:bg-gray-850'
@@ -189,7 +198,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
           <button
             onClick={() => !isLoading && !isLocked && fileInputRef.current?.click()}
             disabled={isLoading || isLocked}
-            className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+            className={`p-1 sm:p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
               isLoading || isLocked
                 ? 'opacity-30 cursor-not-allowed text-gray-500'
                 : 'text-gray-400 hover:text-white hover:bg-gray-850'
@@ -209,7 +218,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
         </div>
 
         {/* Divider */}
-        <div className="w-px h-4 bg-gray-800 mx-0.5 shrink-0" />
+        <div className="w-px h-4 bg-gray-800 mx-0 sm:mx-0.5 shrink-0" />
 
         {/* GROUP 3: Size (Supports single selection, multi-selection, and default sizing) */}
         <div className="relative" ref={sizeMenuRef}>
@@ -221,7 +230,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
               setDownloadDropdownOpen(false);
             }}
             disabled={isLocked}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-xs transition-colors ${
+            className={`flex items-center gap-0.5 sm:gap-1 px-1 sm:px-1.5 py-1 rounded-lg text-xs transition-colors ${
               isLocked
                 ? 'opacity-30 cursor-not-allowed text-gray-500'
                 : showSizeMenu
@@ -324,7 +333,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
         </div>
 
         {/* Divider */}
-        <div className="w-px h-4 bg-gray-800 mx-0.5 shrink-0" />
+        <div className="w-px h-4 bg-gray-800 mx-0 sm:mx-0.5 shrink-0" />
 
         {/* GROUP 4: Align Popover (Supports Auto Arrange, Alignment, and Distribution) */}
         <div className="relative" ref={alignRef}>
@@ -336,7 +345,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
               setDownloadDropdownOpen(false);
             }}
             disabled={isLocked || selectionCount < 2}
-            className={`p-1.5 rounded-lg transition-colors flex items-center gap-0.5 ${
+            className={`p-1 sm:p-1.5 rounded-lg transition-colors flex items-center gap-0.5 ${
               isLocked || selectionCount < 2
                 ? 'opacity-30 cursor-not-allowed text-gray-500'
                 : showAlignMenu
@@ -514,13 +523,13 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
         </div>
 
         {/* Divider */}
-        <div className="w-px h-4 bg-gray-800 mx-0.5 shrink-0" />
+        <div className="w-px h-4 bg-gray-800 mx-0 sm:mx-0.5 shrink-0" />
 
         {/* GROUP 5: Clear Canvas (Uses Eraser icon - clearly distinguished from Delete Trash2) */}
         <button
           onClick={isLocked ? undefined : onClearCanvas}
           disabled={isLoading || isLocked}
-          className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+          className={`p-1 sm:p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
             isLoading || isLocked
               ? 'opacity-30 cursor-not-allowed text-gray-500'
               : 'text-gray-400 hover:text-red-400 hover:bg-gray-850'
@@ -531,7 +540,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
         </button>
 
         {/* Divider */}
-        <div className="w-px h-4 bg-gray-800 mx-0.5 shrink-0" />
+        <div className="w-px h-4 bg-gray-800 mx-0 sm:mx-0.5 shrink-0" />
 
         {/* GROUP 6: Download / Export Menu */}
         {!isLocked && (
@@ -544,7 +553,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
                 setShowAlignMenu(false);
               }}
               disabled={isLoading}
-              className={`flex items-center gap-0.5 p-1.5 rounded-lg transition-colors ${
+              className={`flex items-center gap-0.5 p-1 sm:p-1.5 rounded-lg transition-colors ${
                 isLoading
                   ? 'opacity-40 cursor-not-allowed text-gray-500'
                   : downloadDropdownOpen
@@ -630,6 +639,40 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
           </div>
         )}
       </div>
+
+      {/* Right side (Mobile / Touch): Pan vs Marquee Select Mode Toggle */}
+      {onToggleTouchCanvasMode && (
+        <div className="flex md:hidden items-center bg-gray-900/90 border border-gray-800 rounded-lg p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => touchCanvasMode !== 'pan' && onToggleTouchCanvasMode()}
+            className={`p-1 rounded-md transition-colors ${
+              touchCanvasMode === 'pan'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-gray-400 hover:text-gray-200'
+            }`}
+            title="平移畫布模式（單指拖曳移動畫布、雙指縮放）"
+            aria-label="平移畫布模式"
+            aria-pressed={touchCanvasMode === 'pan'}
+          >
+            <Hand className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => touchCanvasMode !== 'select' && onToggleTouchCanvasMode()}
+            className={`p-1 rounded-md transition-colors ${
+              touchCanvasMode === 'select'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-gray-400 hover:text-gray-200'
+            }`}
+            title="框選節點模式（單指框選、雙指移動與縮放）"
+            aria-label="框選節點模式"
+            aria-pressed={touchCanvasMode === 'select'}
+          >
+            <BoxSelect className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };
