@@ -260,14 +260,14 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
     <div
       className={`${
         embedded
-          ? 'relative flex items-center min-w-0 max-w-full'
+          ? 'relative flex items-center min-w-0 w-full sm:w-auto max-w-full'
           : 'fixed bottom-[calc(0.75rem+var(--safe-area-bottom))] left-3 sm:bottom-6 sm:left-6 z-20 flex items-center min-w-0 max-w-[calc(100vw-360px)] max-sm:max-w-[calc(100vw-1.5rem)]'
       } select-none transition-opacity duration-200 ${
         disabled ? 'pointer-events-none opacity-40' : ''
       }`}
       onPointerDown={e => e.stopPropagation()}
     >
-      <div className="flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-gray-950/90 backdrop-blur-2xl border border-gray-800/90 rounded-2xl shadow-2xl relative min-w-0 max-w-full">
+      <div className="flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-gray-950/90 backdrop-blur-2xl border border-gray-800/90 rounded-2xl shadow-2xl relative min-w-0 w-full sm:w-auto max-w-full">
         {/* All Boards Overview Dropdown Trigger */}
         <div className="relative" ref={overviewRef}>
           <button

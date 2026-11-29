@@ -164,35 +164,35 @@ const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
         icon={<Sparkles />}
         tone="brand"
         title={
-          <span className="flex items-center gap-2">
-            {t('model.title', locale)}
-            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-              {t('model.dynamicInfo', locale).replace('{count}', String(models.length))}
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="truncate">{t('model.title', locale)}</span>
+            <span className="hidden sm:inline text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
+              {models.length}
             </span>
           </span>
         }
-        subtitle={t('model.subtitle', locale)}
+        subtitle={<span className="hidden sm:inline">{t('model.subtitle', locale)}</span>}
       >
         <button
           onClick={handleSyncClick}
           disabled={isSyncing}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-medium rounded-lg border border-gray-700 transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-medium rounded-lg border border-gray-700 transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
           title={t('model.syncApi', locale)}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-blue-400' : ''}`} />
-          <span>{isSyncing ? t('model.syncing', locale) : t('model.syncApi', locale)}</span>
+          <span className="hidden sm:inline">{isSyncing ? t('model.syncing', locale) : t('model.syncApi', locale)}</span>
         </button>
       </ModalHeader>
 
       {/* Sync message banner if any */}
       {syncMessage && (
-        <div className="px-6 py-2 bg-blue-950/60 border-b border-blue-800/80 text-xs text-blue-300 flex items-center justify-between animate-fadeIn">
+        <div className="px-4 sm:px-6 py-2 bg-blue-950/60 border-b border-blue-800/80 text-xs text-blue-300 flex items-center justify-between animate-fadeIn">
           <span>{syncMessage}</span>
         </div>
       )}
 
       {/* Search & Tabs Controls */}
-      <div className="px-6 py-3 border-b border-gray-800/80 bg-gray-900/90 space-y-3">
+      <div className="px-4 sm:px-6 py-2.5 sm:py-3 border-b border-gray-800/80 bg-gray-900/90 space-y-2.5 sm:space-y-3">
         {/* Search bar */}
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />

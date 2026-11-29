@@ -4398,14 +4398,14 @@ const App: React.FC = () => {
         />
       </CanvasOverlayStack>
 
-      {/* Unified Bottom Dock: Multi-Board Switcher (Left) + Primary Generate CTA (Right) */}
+      {/* Unified Bottom Dock: Portrait mobile stacks Generate above full-width BoardTabs; sm+ places them side-by-side */}
       <div
-        className={`fixed bottom-0 left-0 z-20 flex items-end justify-between gap-2 sm:gap-3 px-2.5 sm:px-6 pt-1 pb-[calc(0.75rem+var(--safe-area-bottom))] sm:pb-6 pointer-events-none transition-all duration-300 ${
+        className={`fixed bottom-0 left-0 z-20 flex flex-col-reverse sm:flex-row sm:items-end sm:justify-between gap-2 sm:gap-3 px-2.5 sm:px-6 pt-1 pb-[calc(0.625rem+var(--safe-area-bottom))] sm:pb-6 pointer-events-none transition-all duration-300 ${
           isInspectorOpen ? 'right-0 md:right-[384px]' : 'right-0'
         } ${marqueeBox ? 'select-none' : ''}`}
       >
         <div
-          className={`min-w-0 flex-1 flex items-center ${
+          className={`w-full sm:w-auto min-w-0 sm:flex-1 flex items-center ${
             marqueeBox ? 'pointer-events-none select-none' : 'pointer-events-auto'
           }`}
         >
@@ -4429,7 +4429,7 @@ const App: React.FC = () => {
         {/* Floating Bottom Right Action Bar */}
         {!isCurrentBoardLocked && (
           <div
-            className={`shrink-0 flex items-center gap-3 ${
+            className={`self-end sm:self-auto shrink-0 flex items-center gap-3 ${
               marqueeBox ? 'pointer-events-none select-none' : 'pointer-events-auto'
             }`}
             onPointerDown={e => e.stopPropagation()}

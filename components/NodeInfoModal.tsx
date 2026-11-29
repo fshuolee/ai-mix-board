@@ -221,9 +221,9 @@ export const NodeInfoModal: React.FC<NodeInfoModalProps> = ({
 
             <div className="space-y-2 text-xs">
               {imageNode?.originalFileName && (
-                <div className="flex items-center justify-between bg-gray-900/60 px-3 py-2 rounded-lg border border-gray-800/80">
-                  <span className="text-gray-400 text-[11px]">原始檔名</span>
-                  <span className="text-gray-200 font-mono truncate max-w-[240px]" title={imageNode.originalFileName}>
+                <div className="flex items-center justify-between gap-2 bg-gray-900/60 px-3 py-2 rounded-lg border border-gray-800/80">
+                  <span className="text-gray-400 text-[11px] shrink-0">原始檔名</span>
+                  <span className="text-gray-200 font-mono truncate min-w-0 max-w-[160px] sm:max-w-[240px]" title={imageNode.originalFileName}>
                     {imageNode.originalFileName}
                   </span>
                 </div>

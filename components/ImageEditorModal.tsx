@@ -166,8 +166,8 @@ export function ImageEditorModal({ sourceUrl, sourceNode, initialEdits, onClose,
   }
   const buttonClass = 'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium border border-gray-700 hover:bg-gray-700 disabled:opacity-35 disabled:cursor-not-allowed';
   return <Modal isOpen onClose={onClose} size="4xl" tall closeOnBackdrop={false}>
-    <ModalHeader title="編輯圖片" subtitle="修改獨立保存，生成時使用修改後的圖片；原圖隨時可還原。" icon={<Pencil />} />
-    <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-gray-800 shrink-0">
+    <ModalHeader title="編輯圖片" subtitle="修改獨立保存，原圖隨時可還原" icon={<Pencil />} />
+    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-gray-800 shrink-0">
       {TOOL_OPTIONS.map(({ value, label, Icon }) => <button key={value} type="button" aria-pressed={tool === value}
         className={`${buttonClass} ${tool === value ? 'bg-blue-600/25 text-blue-300 border-blue-500' : 'text-gray-300'}`}
         disabled={isDrawing} onClick={() => setTool(value)}><Icon className="w-4 h-4" />{label}</button>)}

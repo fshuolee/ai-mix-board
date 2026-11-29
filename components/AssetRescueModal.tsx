@@ -156,19 +156,12 @@ const AssetRescueModal: React.FC<AssetRescueModalProps> = ({
       <ModalHeader
         icon={<ShieldCheck />}
         tone="indigo"
-        title={
-          <span className="flex items-center gap-2">
-            資源救援與復原 (Asset Rescue)
-            <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-indigo-900/60 text-indigo-300 border border-indigo-700/50">
-              安全備份
-            </span>
-          </span>
-        }
-        subtitle="掃描 Google Drive 專案資料夾，勾選未放置的圖片以救回或捨棄"
+        title="資源救援"
+        subtitle="救回或捨棄未放置於畫布的圖片"
       />
 
       {/* Filter & Action Toolbar */}
-      <div className="px-6 py-3 border-b border-gray-800 bg-gray-900/50 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 sm:px-6 py-2.5 sm:py-3 border-b border-gray-800 bg-gray-900/50 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {/* Filter Tabs */}
           <div className="flex bg-gray-950/70 p-0.5 rounded-lg border border-gray-800 text-xs">

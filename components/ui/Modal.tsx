@@ -159,7 +159,7 @@ export const Modal: React.FC<ModalProps> = ({
   return createPortal(
     <ModalContext.Provider value={{ titleId, onClose, busy }}>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn"
+        className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/70 backdrop-blur-sm animate-fadeIn"
         onMouseDown={e => {
           // Only a press that starts on the backdrop itself dismisses; drags out of inputs never do.
           if (closeOnBackdrop && !busy && e.target === e.currentTarget) onClose();
@@ -171,7 +171,7 @@ export const Modal: React.FC<ModalProps> = ({
           aria-modal="true"
           aria-labelledby={titleId}
           tabIndex={-1}
-          className={`w-full ${SIZE_CLASS[size]} ${tall ? 'max-h-[90vh]' : 'max-h-[85vh]'} flex flex-col bg-gray-900 border border-gray-700/80 rounded-2xl shadow-2xl overflow-hidden text-gray-100 outline-none ${className}`}
+          className={`w-full ${SIZE_CLASS[size]} ${tall ? 'max-h-[92dvh]' : 'max-h-[86dvh]'} flex flex-col bg-gray-900 border border-gray-700/80 rounded-2xl shadow-2xl overflow-hidden text-gray-100 outline-none ${className}`}
         >
           {children}
         </div>
@@ -195,19 +195,19 @@ export interface ModalHeaderProps {
 export const ModalHeader: React.FC<ModalHeaderProps> = ({ title, subtitle, icon, tone = 'blue', hideClose, children }) => {
   const ctx = React.useContext(ModalContext);
   return (
-    <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-gray-800 bg-gray-950/60 shrink-0">
-      <div className="flex items-center gap-3 min-w-0">
+    <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-4 py-3 sm:px-6 sm:py-4 border-b border-gray-800 bg-gray-950/60 shrink-0">
+      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
         {icon && (
-          <div className={`p-2 rounded-xl border shrink-0 [&>svg]:w-5 [&>svg]:h-5 ${TONE_CLASS[tone]}`}>{icon}</div>
+          <div className={`p-1.5 sm:p-2 rounded-xl border shrink-0 [&>svg]:w-4 [&>svg]:h-4 sm:[&>svg]:w-5 sm:[&>svg]:h-5 ${TONE_CLASS[tone]}`}>{icon}</div>
         )}
         <div className="min-w-0">
-          <h2 id={ctx?.titleId} className="text-base font-bold text-white leading-tight truncate">
+          <h2 id={ctx?.titleId} className="text-sm sm:text-base font-bold text-white leading-tight truncate">
             {title}
           </h2>
-          {subtitle && <p className="text-xs text-gray-400 mt-0.5">{subtitle}</p>}
+          {subtitle && <p className="text-[11px] sm:text-xs text-gray-400 mt-0.5 truncate">{subtitle}</p>}
         </div>
       </div>
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {children}
         {!hideClose && ctx && (
           <button
@@ -216,7 +216,7 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({ title, subtitle, icon,
             disabled={ctx.busy}
             aria-label="Close"
             data-modal-close="true"
-            className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition-colors disabled:opacity-40 cursor-pointer"
+            className="p-1.5 sm:p-2 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition-colors disabled:opacity-40 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -227,12 +227,12 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({ title, subtitle, icon,
 };
 
 export const ModalBody: React.FC<{ className?: string; children: React.ReactNode }> = ({
-  className = 'p-6 space-y-4',
+  className = 'p-4 sm:p-6 space-y-4',
   children,
 }) => <div className={`flex-1 min-h-0 overflow-y-auto ${className}`}>{children}</div>;
 
 export const ModalFooter: React.FC<{ className?: string; children: React.ReactNode }> = ({ className = '', children }) => (
-  <div className={`flex items-center justify-end gap-2.5 px-6 py-4 border-t border-gray-800 bg-gray-950/40 shrink-0 ${className}`}>
+  <div className={`flex items-center justify-end gap-2 sm:gap-2.5 px-4 py-3 sm:px-6 sm:py-4 border-t border-gray-800 bg-gray-950/40 shrink-0 ${className}`}>
     {children}
   </div>
 );

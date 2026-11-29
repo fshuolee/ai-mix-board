@@ -48,34 +48,30 @@ const ProjectModal: React.FC<ProjectModalProps> = ({
       <ModalHeader
         icon={<HardDrive />}
         tone="emerald"
-        title="專案管理 (Google Drive)"
-        subtitle={
-          <>
-            存放於個人雲端硬碟 <code className="text-emerald-300 font-mono">My Drive / ai-mix-board /</code>
-          </>
-        }
+        title="專案管理"
+        subtitle="My Drive / ai-mix-board"
       />
 
-      <ModalBody className="p-6 space-y-6">
+      <ModalBody className="p-4 sm:p-6 space-y-5">
         {/* Create Project Form */}
-        <form onSubmit={handleCreate} className="space-y-3 p-4 bg-gray-800/60 border border-gray-700/80 rounded-xl">
-          <label className="block text-sm font-semibold text-gray-200">
-            建立新專案資料夾 & Google Sheet
+        <form onSubmit={handleCreate} className="space-y-2.5 p-3.5 sm:p-4 bg-gray-800/60 border border-gray-700/80 rounded-xl">
+          <label className="block text-xs font-semibold text-gray-300">
+            建立新專案
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
               value={newProjectName}
               onChange={e => setNewProjectName(e.target.value)}
-              placeholder="例如：概念角色設計、遊戲場景生成..."
+              placeholder="輸入專案名稱..."
               disabled={isCreating}
-              className="flex-1 px-4 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              className="flex-1 min-w-0 px-3.5 py-2 bg-gray-900 border border-gray-700 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               autoFocus
             />
             <button
               type="submit"
               disabled={isCreating || !newProjectName.trim()}
-              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-700 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg shadow-md transition-all shrink-0"
+              className="flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-700 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow-md transition-all shrink-0 whitespace-nowrap"
             >
               {isCreating ? (
                 <>
@@ -91,9 +87,6 @@ const ProjectModal: React.FC<ProjectModalProps> = ({
             </button>
           </div>
           {error && <p className="text-xs text-red-400">{error}</p>}
-          <p className="text-[11px] text-gray-400">
-            系統將於 Google Drive 自動建立專案資料夾、<code className="text-gray-300">assets/</code> 資源夾與對應 Google Sheet 節點資料表。
-          </p>
         </form>
 
         {/* Project List */}
