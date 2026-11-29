@@ -207,7 +207,8 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     ? (editedPreview?.source === imageUrl && editedPreview.edits === imageEdits ? editedPreview.url : null)
     : imageUrl;
 
-  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number; wasSelected: boolean } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearLongPressTimer = () => {
@@ -219,12 +220,18 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
 
   useEffect(() => () => clearLongPressTimer(), []);
 
+  useEffect(() => {
+    if (isEditing && textareaRef.current) {
+      textareaRef.current.focus();
+    }
+  }, [isEditing]);
+
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (isSpacePressed) return;
+    if (isSpacePressed || isEditing) return;
     if (e.button !== 0) return; // Ignore right click or middle click
     e.stopPropagation();
 
-    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY, wasSelected: isSelected };
 
     // On touch devices, a 450ms press without moving opens the node context menu
     clearLongPressTimer();
@@ -265,17 +272,30 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent) => {
     clearLongPressTimer();
-    if (isSpacePressed) return;
+    if (isSpacePressed || isEditing) return;
     if (e.button !== 0) return;
 
     if (pointerDownPosRef.current) {
       const dx = Math.abs(e.clientX - pointerDownPosRef.current.x);
       const dy = Math.abs(e.clientY - pointerDownPosRef.current.y);
+      const wasSelected = pointerDownPosRef.current.wasSelected;
       pointerDownPosRef.current = null;
 
       // If this was a click without drag movement on an already selected node in a multi-selection
-      if (dx < 4 && dy < 4 && isSelected && !e.shiftKey && isMultiSelecting) {
+      if (dx < 6 && dy < 6 && isSelected && !e.shiftKey && isMultiSelecting) {
         onSelect(node.id, false);
+      } else if (
+        dx < 6 &&
+        dy < 6 &&
+        e.pointerType === 'touch' &&
+        wasSelected &&
+        !isMultiSelecting &&
+        !isLocked &&
+        node.type === 'text' &&
+        (!node.status || node.status === 'idle')
+      ) {
+        // On touch devices, tapping an already-selected text node enters edit mode reliably
+        setIsEditing(true);
       }
     }
   };
@@ -553,16 +573,25 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
       {(!node.status || node.status === 'idle') && node.type === 'text' &&
         (isEditing ? (
           <textarea
+            ref={textareaRef}
             value={(node as TextNode).content}
             onChange={handleTextChange}
             onBlur={handleTextBlur}
+            onPointerDown={e => e.stopPropagation()}
+            onPointerUp={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
             onKeyDown={e => {
               // Prevent spacebar or backspace from bubbling to canvas shortcuts while typing
               e.stopPropagation();
             }}
             autoFocus
-            onFocus={e => e.target.select()}
-            className="w-full h-full p-3 text-white bg-transparent border-0 rounded-xl resize-none focus:ring-0 focus:outline-none font-sans text-sm leading-relaxed"
+            onFocus={e => {
+              const val = e.target.value;
+              if (val === '輸入文字提示詞...' || val === '點此輸入提示詞或文字...') {
+                e.target.select();
+              }
+            }}
+            className="w-full h-full p-3 text-white bg-gray-900/60 border-0 rounded-xl resize-none focus:ring-0 focus:outline-none font-sans text-base sm:text-sm leading-relaxed select-text touch-auto"
           />
         ) : (
           <div className="w-full h-full p-3 overflow-hidden whitespace-pre-wrap text-gray-100 text-sm leading-relaxed font-sans">
@@ -821,6 +850,22 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           }}
           onPointerDown={e => e.stopPropagation()}
         >
+          {node.type === 'text' && !isLocked && (
+            <button
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => setIsEditing(prev => !prev)}
+              className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
+                isEditing
+                  ? 'bg-blue-600 text-white'
+                  : 'text-gray-300 hover:text-amber-300 hover:bg-gray-800'
+              }`}
+              title={isEditing ? '完成文字編輯' : '編輯文字提示詞'}
+              aria-label={isEditing ? '完成文字編輯' : '編輯文字提示詞'}
+            >
+              <Pencil className="w-3.5 h-3.5 text-amber-400" />
+            </button>
+          )}
+
           {node.type === 'image' && imageUrl && !isLocked && (
             <button
               onClick={() => setIsImageEditorOpen(true)}
