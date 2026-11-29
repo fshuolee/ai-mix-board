@@ -621,11 +621,15 @@ const App: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Failed to list Google Drive projects:', err);
-      const isScopeError = err.message?.includes('insufficient') || err.message?.includes('scopes') || err.message?.includes('PERMISSION_DENIED');
-      if (isScopeError) {
-        setError('Google Drive 權限不足。若使用 gcloud，請在終端機執行：gcloud auth login --enable-gdrive-access');
+      const msg = String(err?.message || '');
+      const isAuthErr = /401|UNAUTHENTICATED|invalid authentication credentials|Invalid Credentials|OAuth 2/i.test(msg);
+      const isScopeError = msg.includes('insufficient') || msg.includes('scopes') || msg.includes('PERMISSION_DENIED');
+      if (isAuthErr) {
+        setProjectDataError('AUTH_EXPIRED');
+      } else if (isScopeError) {
+        setError('Google Drive 權限不足，請重新授權。');
       } else {
-        setError(`載入 Google Drive 專案失敗: ${err.message}`);
+        setError('載入專案列表失敗，請稍後重試。');
       }
       setSyncStatus('error');
     } finally {
@@ -707,8 +711,14 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!currentProject || !currentProject.spreadsheetId) return;
 
+    const curUser = getCurrentUser();
     const token = getAccessToken();
     if (!token) return;
+    if (curUser?.isExpired) {
+      setProjectDataError('AUTH_EXPIRED');
+      setIsLoadingProjectData(false);
+      return;
+    }
 
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -823,6 +833,7 @@ const App: React.FC = () => {
   const handleReconnectFromCanvas = useCallback(async () => {
     try {
       await signInWithGooglePopup(undefined, user?.email);
+      setProjectDataError(null);
       setRetryProjectLoadTrigger(c => c + 1);
     } catch (err: any) {
       console.warn('Reconnect failed from canvas overlay:', err);
@@ -4191,52 +4202,72 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* Project Load Error Overlay */}
-        {projectDataError && !isLoadingProjectData && (
-          <div className="absolute inset-0 z-40 bg-gray-950/80 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto">
-            <div className="max-w-md w-full bg-gray-900/95 border border-red-500/50 rounded-3xl p-7 shadow-2xl flex flex-col items-center text-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-red-500/15 border border-red-500/40 flex items-center justify-center text-red-400">
-                <AlertCircle className="w-8 h-8" />
-              </div>
+        {/* Project Load Error / Session Expired Overlay */}
+        {projectDataError && !isLoadingProjectData && (() => {
+          const isAuthErr = Boolean(
+            user?.isExpired ||
+            /401|UNAUTHENTICATED|invalid authentication credentials|Invalid Credentials|OAuth 2|AUTH_EXPIRED/i.test(projectDataError)
+          );
+          return (
+            <div className="absolute inset-0 z-40 bg-gray-950/80 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto">
+              <div
+                className={`max-w-xs w-full bg-gray-900/95 rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 border ${
+                  isAuthErr ? 'border-gray-700/80' : 'border-red-500/40'
+                }`}
+              >
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${
+                    isAuthErr
+                      ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
+                      : 'bg-red-500/15 border-red-500/30 text-red-400'
+                  }`}
+                >
+                  {isAuthErr ? <LogIn className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}
+                </div>
 
-              <div>
-                <h3 className="text-lg font-bold text-white">專案畫布載入失敗</h3>
-                <p className="text-xs text-red-300/90 mt-2 leading-relaxed max-h-24 overflow-y-auto">
-                  {projectDataError}
-                </p>
-              </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold text-white">
+                    {isAuthErr ? '登入已過期' : '載入畫布失敗'}
+                  </h3>
+                  <p className="text-xs text-gray-400 truncate max-w-[240px]">
+                    {isAuthErr
+                      ? (user?.email || '請重新連線 Google 帳號')
+                      : '網路異常或無法存取專案，請重試'}
+                  </p>
+                </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-3 mt-2">
-                {projectDataError.includes('401') || projectDataError.includes('UNAUTHENTICATED') || user?.isExpired ? (
-                  <button
-                    onClick={handleReconnectFromCanvas}
-                    className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg shadow-amber-600/30 flex items-center gap-2 transition-colors"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    <span>重新連線 Google 帳號</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={handleRetryLoadProject}
-                    className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-lg shadow-blue-600/30 flex items-center gap-2 transition-colors"
-                  >
-                    <RotateCw className="w-4 h-4" />
-                    <span>重新載入專案</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center justify-center gap-2.5 w-full mt-1">
+                  {isAuthErr ? (
+                    <button
+                      onClick={handleReconnectFromCanvas}
+                      className="w-full px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg shadow-amber-600/25 flex items-center justify-center gap-2 transition-colors active:scale-95 cursor-pointer"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      <span>重新連線</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handleRetryLoadProject}
+                      className="w-full px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-colors active:scale-95 cursor-pointer"
+                    >
+                      <RotateCw className="w-4 h-4" />
+                      <span>重新載入</span>
+                    </button>
+                  )}
 
-                {projects.length > 1 && (
-                  <button
-                    onClick={() => setIsProjectModalOpen(true)}
-                    className="px-4 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-medium border border-gray-700 transition-colors"
-                  >
-                    切換其他專案
-                  </button>
-                )}
+                  {projects.length > 1 && (
+                    <button
+                      onClick={() => setIsProjectModalOpen(true)}
+                      className="w-full px-4 py-2 rounded-xl bg-gray-800/80 hover:bg-gray-800 text-gray-300 text-xs font-medium border border-gray-700/80 transition-colors cursor-pointer"
+                    >
+                      切換其他專案
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Drag Over Overlay Indicator */}
         {isDraggingFileOver && (
