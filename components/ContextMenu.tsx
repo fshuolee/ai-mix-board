@@ -142,10 +142,12 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   if (!isOpen) return null;
 
   // Calculate smart positioned coordinates so it never overflows offscreen
-  const menuWidth = 240;
-  const menuHeight = targetType === 'node' ? 490 : 360;
-  const safeX = Math.min(position.x, window.innerWidth - menuWidth - 12);
-  const safeY = Math.min(position.y, window.innerHeight - menuHeight - 12);
+  const menuWidth = Math.min(240, window.innerWidth - 24);
+  const maxMenuHeight = Math.max(200, window.innerHeight - 24);
+  const estimatedHeight = Math.min(targetType === 'node' ? 520 : 460, maxMenuHeight);
+  const safeX = Math.max(12, Math.min(position.x, window.innerWidth - menuWidth - 12));
+  const safeY = Math.max(12, Math.min(position.y, window.innerHeight - estimatedHeight - 12));
+  const availableHeight = Math.max(160, window.innerHeight - safeY - 12);
 
   const hasImageSelected = selectedNodes.some(n => n.type === 'image');
   const count = selectedNodes.length;
@@ -153,8 +155,8 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-gray-900/95 backdrop-blur-xl border border-gray-700/80 rounded-2xl shadow-2xl p-1.5 min-w-[210px] text-xs text-gray-200 select-none animate-in fade-in zoom-in-95 duration-150"
-      style={{ left: `${Math.max(12, safeX)}px`, top: `${Math.max(12, safeY)}px` }}
+      className="fixed z-50 bg-gray-900/95 backdrop-blur-xl border border-gray-700/80 rounded-2xl shadow-2xl p-1.5 min-w-[210px] max-w-[calc(100vw-1.5rem)] overflow-y-auto text-xs text-gray-200 select-none animate-in fade-in zoom-in-95 duration-150"
+      style={{ left: `${safeX}px`, top: `${safeY}px`, maxHeight: `${availableHeight}px` }}
       onContextMenu={e => e.preventDefault()}
       onPointerDown={e => e.stopPropagation()}
     >

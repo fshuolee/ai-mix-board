@@ -1,13 +1,16 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, Suspense } from 'react';
 import { Loader2, Copy, ClipboardCopy, Trash2, ExternalLink, HardDrive, Download, Sparkles, AlertCircle, X, RotateCw, Info, Film, Pencil } from 'lucide-react';
 import type { CanvasNode, TextNode, ImageNode, VideoNode } from '../types';
 import { getImage } from '../services/dbService';
 import { getAssetBlobFromDrive } from '../services/googleDriveService';
 import { getAccessToken } from '../services/googleAuthService';
 import { fetchImageBlob } from '../services/atlasCloudService';
-import { ImageEditorModal } from './ImageEditorModal';
 import { loadNodeImage } from '../services/imageInputService';
 import { hasImageEdits, renderEditedImage } from '../utils/imageEditing';
+
+const LazyImageEditorModal = React.lazy(() =>
+  import('./ImageEditorModal').then(m => ({ default: m.ImageEditorModal }))
+);
 
 interface NodeRendererProps {
   node: CanvasNode;
@@ -205,6 +208,16 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     : imageUrl;
 
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearLongPressTimer(), []);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isSpacePressed) return;
@@ -212,6 +225,25 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     e.stopPropagation();
 
     pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+
+    // On touch devices, a 450ms press without moving opens the node context menu
+    clearLongPressTimer();
+    if (e.pointerType === 'touch' && onContextMenu && !isLocked) {
+      const startX = e.clientX;
+      const startY = e.clientY;
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTimerRef.current = null;
+        onContextMenu(
+          {
+            clientX: startX,
+            clientY: startY,
+            preventDefault: () => {},
+            stopPropagation: () => {},
+          } as unknown as React.MouseEvent,
+          node.id
+        );
+      }, 450);
+    }
 
     // If node is already selected and shift is not pressed, defer single-selection collapse
     // to pointer up if no dragging occurred. This preserves multi-selection when dragging multiple nodes!
@@ -221,7 +253,18 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     onDragStart(e, node.id);
   };
 
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (longPressTimerRef.current && pointerDownPosRef.current) {
+      const dx = e.clientX - pointerDownPosRef.current.x;
+      const dy = e.clientY - pointerDownPosRef.current.y;
+      if (Math.hypot(dx, dy) > 8) {
+        clearLongPressTimer();
+      }
+    }
+  };
+
   const handlePointerUp = (e: React.PointerEvent) => {
+    clearLongPressTimer();
     if (isSpacePressed) return;
     if (e.button !== 0) return;
 
@@ -348,7 +391,9 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
       }`}
       style={commonStyle}
       onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onPointerCancel={clearLongPressTimer}
       onDoubleClick={handleDoubleClick}
       onContextMenu={e => {
         if (isSpacePressed) return;
@@ -585,8 +630,10 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           {hasImageEdits(imageEdits) && <span className="absolute top-2 left-2 rounded bg-blue-950/90 px-2 py-1 text-[10px] text-blue-200 pointer-events-none">已修改</span>}
           {isImageEditorOpen && !isLocked && imageUrl && <div onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()}
             onDoubleClick={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onContextMenu={event => event.stopPropagation()}>
-            <ImageEditorModal sourceUrl={imageUrl} sourceNode={node} initialEdits={imageEdits} onClose={() => setIsImageEditorOpen(false)}
-              onSave={edits => { onNodeUpdate(node.id, { imageEdits: edits }); setIsImageEditorOpen(false); }} />
+            <Suspense fallback={null}>
+              <LazyImageEditorModal sourceUrl={imageUrl} sourceNode={node} initialEdits={imageEdits} onClose={() => setIsImageEditorOpen(false)}
+                onSave={edits => { onNodeUpdate(node.id, { imageEdits: edits }); setIsImageEditorOpen(false); }} />
+            </Suspense>
           </div>}
 
           {/* Quick Download Hover Button for Images */}
@@ -774,10 +821,21 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           }}
           onPointerDown={e => e.stopPropagation()}
         >
+          {node.type === 'image' && imageUrl && !isLocked && (
+            <button
+              onClick={() => setIsImageEditorOpen(true)}
+              className="p-2 sm:p-1.5 text-gray-300 hover:text-amber-300 hover:bg-gray-800 rounded-lg transition-colors"
+              title="編輯圖片（標記／裁切／去背）"
+              aria-label="編輯圖片"
+            >
+              <Pencil className="w-3.5 h-3.5 text-amber-400" />
+            </button>
+          )}
+
           {onShowInfo && (
             <button
               onClick={() => onShowInfo(node)}
-              className="p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
+              className="p-2 sm:p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
               title="檢視節點詳細資訊 (Info)"
             >
               <Info className="w-3.5 h-3.5 text-blue-400" />
@@ -787,7 +845,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           {onDownloadNode && (
             <button
               onClick={() => onDownloadNode(node)}
-              className="p-1.5 text-gray-300 hover:text-emerald-300 hover:bg-gray-800 rounded-lg transition-colors"
+              className="p-2 sm:p-1.5 text-gray-300 hover:text-emerald-300 hover:bg-gray-800 rounded-lg transition-colors"
               title={node.type === 'video' ? '下載影片檔案 (.mp4)' : node.type === 'image' ? '下載原始圖片' : '下載文字內容 (.txt)'}
             >
               <Download className="w-3.5 h-3.5 text-emerald-400" />
@@ -797,7 +855,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           {node.type === 'image' && onCopyNode && (
             <button
               onClick={() => onCopyNode(node)}
-              className="p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
+              className="p-2 sm:p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
               title="複製圖片到剪貼簿"
               aria-label="複製圖片到剪貼簿"
             >
@@ -808,7 +866,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           {onDuplicateNode && (
             <button
               onClick={() => onDuplicateNode(node)}
-              className="p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
+              className="p-2 sm:p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
               title="在畫布上製作複本"
             >
               <Copy className="w-3.5 h-3.5 text-blue-400" />
@@ -820,7 +878,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
               href={mediaNode.driveViewLink}
               target="_blank"
               rel="noopener noreferrer"
-              className="p-1.5 text-gray-300 hover:text-emerald-400 hover:bg-gray-800 rounded-lg transition-colors"
+              className="p-2 sm:p-1.5 text-gray-300 hover:text-emerald-400 hover:bg-gray-800 rounded-lg transition-colors"
               title="在 Google Drive 開啟此檔案"
             >
               <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
@@ -830,7 +888,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           {onDeleteNode && (
             <button
               onClick={() => onDeleteNode(node.id)}
-              className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-gray-800 rounded-lg transition-colors"
+              className="p-2 sm:p-1.5 text-gray-400 hover:text-red-400 hover:bg-gray-800 rounded-lg transition-colors"
               title="刪除節點 (Delete)"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -839,26 +897,34 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
         </div>
       )}
 
-      {/* Seamless Frame Resize Zones (Corners & Edges without bulky circle handle) */}
+      {/* Seamless Frame Resize Zones (Larger corner hit targets for touch) */}
       {node.status !== 'generating' && !isEditing && (
         <>
           {/* 4 Corners */}
           <div
-            className="absolute -bottom-1.5 -right-1.5 w-4 h-4 cursor-nwse-resize z-20"
+            className="absolute -bottom-2.5 -right-2.5 w-6 h-6 sm:-bottom-1.5 sm:-right-1.5 sm:w-4 sm:h-4 cursor-nwse-resize z-20 flex items-center justify-center"
             onPointerDown={e => startResize(e, 'se')}
-          />
+          >
+            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
+          </div>
           <div
-            className="absolute -bottom-1.5 -left-1.5 w-4 h-4 cursor-nesw-resize z-20"
+            className="absolute -bottom-2.5 -left-2.5 w-6 h-6 sm:-bottom-1.5 sm:-left-1.5 sm:w-4 sm:h-4 cursor-nesw-resize z-20 flex items-center justify-center"
             onPointerDown={e => startResize(e, 'sw')}
-          />
+          >
+            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
+          </div>
           <div
-            className="absolute -top-1.5 -right-1.5 w-4 h-4 cursor-nesw-resize z-20"
+            className="absolute -top-2.5 -right-2.5 w-6 h-6 sm:-top-1.5 sm:-right-1.5 sm:w-4 sm:h-4 cursor-nesw-resize z-20 flex items-center justify-center"
             onPointerDown={e => startResize(e, 'ne')}
-          />
+          >
+            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
+          </div>
           <div
-            className="absolute -top-1.5 -left-1.5 w-4 h-4 cursor-nwse-resize z-20"
+            className="absolute -top-2.5 -left-2.5 w-6 h-6 sm:-top-1.5 sm:-left-1.5 sm:w-4 sm:h-4 cursor-nwse-resize z-20 flex items-center justify-center"
             onPointerDown={e => startResize(e, 'nw')}
-          />
+          >
+            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
+          </div>
 
           {/* 4 Edges */}
           <div

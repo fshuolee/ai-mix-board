@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo, Suspense } from 'react';
 import type {
   CanvasNode,
   ImageNode,
@@ -78,12 +78,7 @@ import CanvasOverlayStack from './components/CanvasOverlayStack';
 import CanvasNotices, { type ToastTone } from './components/CanvasNotices';
 import BoardTabs from './components/BoardTabs';
 import { CensoredUnlockModal, CensoredLockedIndicator, PasswordManageModal } from './components/CensoredOverlay';
-import ModelSelectorModal from './components/ModelSelectorModal';
-import ProjectModal from './components/ProjectModal';
-import AuthSettingsModal from './components/AuthSettingsModal';
-import ProtectedAssetRescueModal from './components/ProtectedAssetRescueModal';
 import { NodeInfoModal } from './components/NodeInfoModal';
-import { InspectorPanel } from './components/InspectorPanel';
 import {
   getModelParams,
   saveModelParams,
@@ -93,10 +88,18 @@ import {
   getModelModality,
   findClosestAspectRatio,
 } from './services/modelParamsService';
-import ContextMenu from './components/ContextMenu';
-import MultiSelectionBar from './components/MultiSelectionBar';
 import UnifiedSubToolbar from './components/UnifiedSubToolbar';
 import { Minimap } from './components/Minimap';
+import { filterVisibleCanvasNodes } from './utils/viewportCulling';
+
+const ModelSelectorModal = React.lazy(() => import('./components/ModelSelectorModal'));
+const ProjectModal = React.lazy(() => import('./components/ProjectModal'));
+const AuthSettingsModal = React.lazy(() => import('./components/AuthSettingsModal'));
+const ProtectedAssetRescueModal = React.lazy(() => import('./components/ProtectedAssetRescueModal'));
+const InspectorPanel = React.lazy(() =>
+  import('./components/InspectorPanel').then(m => ({ default: m.InspectorPanel }))
+);
+const ContextMenu = React.lazy(() => import('./components/ContextMenu'));
 import {
   getDefaultNodeSize,
   setDefaultNodeSize,
@@ -408,6 +411,16 @@ const App: React.FC = () => {
   touchCanvasModeRef.current = touchCanvasMode;
   const activeTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
+  const canvasLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const canvasLongPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearCanvasLongPress = useCallback(() => {
+    if (canvasLongPressTimerRef.current) {
+      clearTimeout(canvasLongPressTimerRef.current);
+      canvasLongPressTimerRef.current = null;
+    }
+    canvasLongPressOriginRef.current = null;
+  }, []);
   const dragInfoRef = useRef<{
     type: 'pan' | 'drag_node' | 'marquee';
     startX: number;
@@ -1452,6 +1465,7 @@ const App: React.FC = () => {
     if (e.pointerType === 'touch') {
       activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (activeTouchPointersRef.current.size === 2) {
+        clearCanvasLongPress();
         const pts = Array.from(activeTouchPointersRef.current.values());
         pinchStateRef.current = {
           dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
@@ -1464,6 +1478,7 @@ const App: React.FC = () => {
         return;
       }
       if (activeTouchPointersRef.current.size > 2) {
+        clearCanvasLongPress();
         return;
       }
     }
@@ -1485,6 +1500,26 @@ const App: React.FC = () => {
     if ((e.target as HTMLElement).closest('.node-renderer')) return;
 
     if (e.button === 0) {
+      // Touch long-press on empty canvas opens canvas context menu
+      clearCanvasLongPress();
+      if (e.pointerType === 'touch' && !isCurrentBoardLockedRef.current) {
+        const startX = e.clientX;
+        const startY = e.clientY;
+        canvasLongPressOriginRef.current = { x: startX, y: startY };
+        canvasLongPressTimerRef.current = setTimeout(() => {
+          canvasLongPressTimerRef.current = null;
+          canvasLongPressOriginRef.current = null;
+          dragInfoRef.current = null;
+          setMarqueeBox(null);
+          setIsPanning(false);
+          setContextMenu({
+            isOpen: true,
+            position: { x: startX, y: startY },
+            targetType: 'canvas',
+          });
+        }, 450);
+      }
+
       const shouldPanEmptyCanvas =
         isCurrentBoardLockedRef.current ||
         (e.pointerType === 'touch' && touchCanvasModeRef.current === 'pan');
@@ -1723,6 +1758,13 @@ const App: React.FC = () => {
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
+      if (canvasLongPressOriginRef.current) {
+        const dx = e.clientX - canvasLongPressOriginRef.current.x;
+        const dy = e.clientY - canvasLongPressOriginRef.current.y;
+        if (Math.hypot(dx, dy) > 8) {
+          clearCanvasLongPress();
+        }
+      }
       if (e.pointerType === 'touch' && handleTouchPinchMove(e.pointerId, e.clientX, e.clientY)) {
         return;
       }
@@ -1732,11 +1774,12 @@ const App: React.FC = () => {
         rafIdRef.current = requestAnimationFrame(processPointerMove);
       }
     },
-    [processPointerMove, handleTouchPinchMove]
+    [processPointerMove, handleTouchPinchMove, clearCanvasLongPress]
   );
 
   const handlePointerUp = useCallback(
     (e?: React.PointerEvent | PointerEvent) => {
+      clearCanvasLongPress();
       if (e && canvasRef.current && typeof e.pointerId === 'number') {
         try {
           if (canvasRef.current.hasPointerCapture?.(e.pointerId)) {
@@ -4212,7 +4255,7 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* Nodes Layer */}
+        {/* Nodes Layer (Viewport-culled automatically for large boards) */}
         <div
           data-testid="canvas-nodes-layer"
           className={`absolute top-0 left-0 ${
@@ -4227,7 +4270,13 @@ const App: React.FC = () => {
               : undefined,
           }}
         >
-          {currentBoardNodes.map(node => (
+          {filterVisibleCanvasNodes(
+            currentBoardNodes,
+            view,
+            typeof window !== 'undefined' ? window.innerWidth : 1440,
+            typeof window !== 'undefined' ? window.innerHeight : 900,
+            selectedNodeIds
+          ).map(node => (
             <NodeRenderer
               key={node.id}
               node={node}
@@ -4401,86 +4450,90 @@ const App: React.FC = () => {
         />
       )}
 
-      {/* Context Menu (Right Click) */}
-      <ContextMenu
-        isOpen={!isCurrentBoardLocked && contextMenu.isOpen}
-        position={contextMenu.position}
-        targetType={contextMenu.targetType}
-        selectedNodes={currentBoardNodes.filter(n => selectedNodeIds.has(n.id))}
-        onClose={() => setContextMenu(prev => ({ ...prev, isOpen: false }))}
-        canUndo={historyCounts.undo > 0}
-        canRedo={historyCounts.redo > 0}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onAutoArrange={handleAutoArrange}
-        onAlign={handleAlignNodes}
-        onDistribute={handleDistributeNodes}
-        onResetAspect={handleResetAspect}
-        onApplyDefaultSize={handleApplyDefaultSize}
-        onSaveAsDefaultSize={handleSaveAsDefaultSize}
-        onCut={() => {
-          const ids = selectedNodeIds.size > 0
-            ? Array.from(selectedNodeIds)
-            : contextMenu.targetId
-            ? [contextMenu.targetId]
-            : [];
-          handleCut(ids);
-        }}
-        onCopyToClipboard={() => {
-          const ids = selectedNodeIds.size > 0
-            ? Array.from(selectedNodeIds)
-            : contextMenu.targetId
-            ? [contextMenu.targetId]
-            : [];
-          handleCopy(ids);
-        }}
-        onDuplicate={handleDuplicateSelected}
-        onDelete={() => handleDeleteNodes(Array.from(selectedNodeIds))}
-        onBringToFront={handleBringToFront}
-        onSendToBack={handleSendToBack}
-        onGenerate={handleExecute}
-        onPaste={handlePasteFromContextMenu}
-        onAddText={() => {
-          const coords = getCanvasCoords(contextMenu.position.x, contextMenu.position.y);
-          addNode({
-            id: Date.now().toString(),
-            type: 'text',
-            x: coords.x,
-            y: coords.y,
-            width: 220,
-            height: 70,
-            rotation: 0,
-            boardId: currentBoardId,
-            content: '點此輸入提示詞或文字...',
-            createdAt: Date.now(),
-          });
-        }}
-        onUploadImage={() => canvasFileInputRef.current?.click()}
-        onSelectAll={handleSelectAll}
-        onFitToScreen={fitToView}
-        onClearCanvas={() => {
-          if (isProjectBusy) return;
-          if (currentBoardNodes.length === 0) {
-            showToast('目前畫布已無任何節點');
-            return;
-          }
-          confirmClearCanvas();
-        }}
-        onDownloadNode={handleDownloadSelectedNodes}
-        onExportBoardImage={handleExportBoardImage}
-        onDownloadAllBoardImages={handleDownloadAllBoardImages}
-        onRescueAssets={() => handleScanLostAssets(false)}
-        onRetryNode={handleRetrySelectedErrorNodes}
-        onToggleInspector={handleToggleInspector}
-        locale={locale}
-        onShowInfo={() => {
-          const targetId = contextMenu.targetId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
-          if (targetId) {
-            const found = allNodesRef.current.find(n => n.id === targetId);
-            if (found) setInfoModalNode(found);
-          }
-        }}
-      />
+      {/* Context Menu (Right Click / Touch Long-Press) */}
+      {!isCurrentBoardLocked && contextMenu.isOpen && (
+        <Suspense fallback={null}>
+          <ContextMenu
+            isOpen
+            position={contextMenu.position}
+            targetType={contextMenu.targetType}
+            selectedNodes={currentBoardNodes.filter(n => selectedNodeIds.has(n.id))}
+            onClose={() => setContextMenu(prev => ({ ...prev, isOpen: false }))}
+            canUndo={historyCounts.undo > 0}
+            canRedo={historyCounts.redo > 0}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onAutoArrange={handleAutoArrange}
+            onAlign={handleAlignNodes}
+            onDistribute={handleDistributeNodes}
+            onResetAspect={handleResetAspect}
+            onApplyDefaultSize={handleApplyDefaultSize}
+            onSaveAsDefaultSize={handleSaveAsDefaultSize}
+            onCut={() => {
+              const ids = selectedNodeIds.size > 0
+                ? Array.from(selectedNodeIds)
+                : contextMenu.targetId
+                ? [contextMenu.targetId]
+                : [];
+              handleCut(ids);
+            }}
+            onCopyToClipboard={() => {
+              const ids = selectedNodeIds.size > 0
+                ? Array.from(selectedNodeIds)
+                : contextMenu.targetId
+                ? [contextMenu.targetId]
+                : [];
+              handleCopy(ids);
+            }}
+            onDuplicate={handleDuplicateSelected}
+            onDelete={() => handleDeleteNodes(Array.from(selectedNodeIds))}
+            onBringToFront={handleBringToFront}
+            onSendToBack={handleSendToBack}
+            onGenerate={handleExecute}
+            onPaste={handlePasteFromContextMenu}
+            onAddText={() => {
+              const coords = getCanvasCoords(contextMenu.position.x, contextMenu.position.y);
+              addNode({
+                id: Date.now().toString(),
+                type: 'text',
+                x: coords.x,
+                y: coords.y,
+                width: 220,
+                height: 70,
+                rotation: 0,
+                boardId: currentBoardId,
+                content: '點此輸入提示詞或文字...',
+                createdAt: Date.now(),
+              });
+            }}
+            onUploadImage={() => canvasFileInputRef.current?.click()}
+            onSelectAll={handleSelectAll}
+            onFitToScreen={fitToView}
+            onClearCanvas={() => {
+              if (isProjectBusy) return;
+              if (currentBoardNodes.length === 0) {
+                showToast('目前畫布已無任何節點');
+                return;
+              }
+              confirmClearCanvas();
+            }}
+            onDownloadNode={handleDownloadSelectedNodes}
+            onExportBoardImage={handleExportBoardImage}
+            onDownloadAllBoardImages={handleDownloadAllBoardImages}
+            onRescueAssets={() => handleScanLostAssets(false)}
+            onRetryNode={handleRetrySelectedErrorNodes}
+            onToggleInspector={handleToggleInspector}
+            locale={locale}
+            onShowInfo={() => {
+              const targetId = contextMenu.targetId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
+              if (targetId) {
+                const found = allNodesRef.current.find(n => n.id === targetId);
+                if (found) setInfoModalNode(found);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Canvas Minimap */}
       <Minimap
@@ -4523,54 +4576,64 @@ const App: React.FC = () => {
         }}
       />
 
-      {/* Modals */}
-      <ModelSelectorModal
-        isOpen={isModelModalOpen}
-        onClose={() => setIsModelModalOpen(false)}
-        selectedModelId={selectedModelId}
-        locale={locale}
-        onSelectModel={id => {
-          setSelectedModelId(id);
-          setSelectedModels(prev => ({ ...prev, [currentBoardId]: id }));
-          triggerAutoSave(allNodes, boards, viewports, { ...selectedModels, [currentBoardId]: id });
-        }}
-      />
+      {/* Lazy-Loaded Modals & Side Panels */}
+      <Suspense fallback={null}>
+        {isModelModalOpen && (
+          <ModelSelectorModal
+            isOpen={isModelModalOpen}
+            onClose={() => setIsModelModalOpen(false)}
+            selectedModelId={selectedModelId}
+            locale={locale}
+            onSelectModel={id => {
+              setSelectedModelId(id);
+              setSelectedModels(prev => ({ ...prev, [currentBoardId]: id }));
+              triggerAutoSave(allNodes, boards, viewports, { ...selectedModels, [currentBoardId]: id });
+            }}
+          />
+        )}
 
-      <ProjectModal
-        isOpen={isProjectModalOpen}
-        onClose={() => setIsProjectModalOpen(false)}
-        projects={projects}
-        currentProjectId={currentProject?.id}
-        onSelectProject={handleSelectProject}
-        onCreateProject={handleCreateProject}
-        isLoading={isLoadingProjects}
-      />
+        {isProjectModalOpen && (
+          <ProjectModal
+            isOpen={isProjectModalOpen}
+            onClose={() => setIsProjectModalOpen(false)}
+            projects={projects}
+            currentProjectId={currentProject?.id}
+            onSelectProject={handleSelectProject}
+            onCreateProject={handleCreateProject}
+            isLoading={isLoadingProjects}
+          />
+        )}
 
-      <AuthSettingsModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        user={user}
-        onAuthChange={() => {
-          setUser(getCurrentUser());
-          if (getCurrentUser()) {
-            loadProjects();
-          }
-        }}
-        locale={locale}
-        onToggleLocale={toggleLocale}
-      />
+        {isAuthModalOpen && (
+          <AuthSettingsModal
+            isOpen={isAuthModalOpen}
+            onClose={() => setIsAuthModalOpen(false)}
+            user={user}
+            onAuthChange={() => {
+              setUser(getCurrentUser());
+              if (getCurrentUser()) {
+                loadProjects();
+              }
+            }}
+            locale={locale}
+            onToggleLocale={toggleLocale}
+          />
+        )}
 
-      {/* Asset Rescue Modal */}
-      <ProtectedAssetRescueModal
-        isLocked={isRescueLocked}
-        isOpen={isRescueModalOpen}
-        onClose={() => setIsRescueModalOpen(false)}
-        assets={rescuableAssets}
-        onRestore={handleRestoreRescuedAssets}
-        isLoading={isScanningRescue}
-        onRescan={() => handleScanLostAssets(false)}
-        onDiscardAssets={handleDiscardRescuedAssets}
-      />
+        {/* Asset Rescue Modal */}
+        {!isRescueLocked && isRescueModalOpen && (
+          <ProtectedAssetRescueModal
+            isLocked={isRescueLocked}
+            isOpen={isRescueModalOpen}
+            onClose={() => setIsRescueModalOpen(false)}
+            assets={rescuableAssets}
+            onRestore={handleRestoreRescuedAssets}
+            isLoading={isScanningRescue}
+            onRescan={() => handleScanLostAssets(false)}
+            onDiscardAssets={handleDiscardRescuedAssets}
+          />
+        )}
+      </Suspense>
 
       {/* Project Password Configuration Modal */}
       <PasswordManageModal
@@ -4597,69 +4660,75 @@ const App: React.FC = () => {
       />
 
       {/* Node Info & Metadata Inspection Modal */}
-      <NodeInfoModal
-        isOpen={Boolean(infoModalNode)}
-        node={infoModalNode ? allNodes.find(node => node.id === infoModalNode.id) || null : null}
-        onClose={() => setInfoModalNode(null)}
-        onRetryNode={nodeId => { void handleRetryNode(nodeId); }}
-        onRetryVariantSync={(nodeId, variantId) => {
-          if (isCurrentBoardLockedRef.current) return;
-          if (!getAccessToken() || !currentProjectRef.current) { showToast('請先登入並選擇專案以同步圖片。', 'warning'); return; }
-          updateNodesAndSave(previous => previous.map(node => node.id === nodeId && node.type === 'image'
-            ? { ...node, variants: getImageVariants(node).map(variant => variant.id === variantId ? { ...variant, syncError: undefined } : variant) } : node));
-        }}
-        getVariantDeleteFiles={(nodeId, variantId) => getVariantOrphanFiles(allNodesRef.current, nodeId, variantId)}
-        onDeleteVariant={async (nodeId, variantId, choice) => {
-          if (isCurrentBoardLockedRef.current) throw new Error('畫布已鎖定，請解鎖後再試。');
-          const projectId = currentProjectRef.current?.id;
-          if (choice === 'trash') {
-            await trashVariantFiles(allNodesRef.current, nodeId, variantId, (await getValidAccessToken()) || getAccessToken());
-          }
-          if (currentProjectRef.current?.id !== projectId || isCurrentBoardLockedRef.current) return;
-          updateNodesAndSave(previous => previous.map(node => node.id === nodeId && node.type === 'image'
-            ? { ...removeImageVariant(node, variantId), updatedAt: Date.now() } : node));
-        }}
-        onSelectVariant={(nodeId, variantId) => {
-          if (isCurrentBoardLockedRef.current) return;
-          updateNodesAndSave(previous => previous.map(node => node.id === nodeId && node.type === 'image'
-            ? { ...selectImageVariant(node, variantId), updatedAt: Date.now() } : node));
-        }}
-        onSelectSources={sourceIds => {
-          setSelectedNodeIds(new Set(sourceIds));
-        }}
-        onApplyNodeParams={nodeParams => {
-          setModelParams(nodeParams);
-          saveModelParams(selectedModelId, nodeParams);
-          setIsInspectorOpen(true);
-          setInspectorOpenState(true);
-          showToast('已成功套用節點的生成參數至 Inspector！');
-        }}
-      />
+      <Suspense fallback={null}>
+        {Boolean(infoModalNode) && (
+          <NodeInfoModal
+            isOpen={Boolean(infoModalNode)}
+            node={infoModalNode ? allNodes.find(node => node.id === infoModalNode.id) || null : null}
+            onClose={() => setInfoModalNode(null)}
+            onRetryNode={nodeId => { void handleRetryNode(nodeId); }}
+            onRetryVariantSync={(nodeId, variantId) => {
+              if (isCurrentBoardLockedRef.current) return;
+              if (!getAccessToken() || !currentProjectRef.current) { showToast('請先登入並選擇專案以同步圖片。', 'warning'); return; }
+              updateNodesAndSave(previous => previous.map(node => node.id === nodeId && node.type === 'image'
+                ? { ...node, variants: getImageVariants(node).map(variant => variant.id === variantId ? { ...variant, syncError: undefined } : variant) } : node));
+            }}
+            getVariantDeleteFiles={(nodeId, variantId) => getVariantOrphanFiles(allNodesRef.current, nodeId, variantId)}
+            onDeleteVariant={async (nodeId, variantId, choice) => {
+              if (isCurrentBoardLockedRef.current) throw new Error('畫布已鎖定，請解鎖後再試。');
+              const projectId = currentProjectRef.current?.id;
+              if (choice === 'trash') {
+                await trashVariantFiles(allNodesRef.current, nodeId, variantId, (await getValidAccessToken()) || getAccessToken());
+              }
+              if (currentProjectRef.current?.id !== projectId || isCurrentBoardLockedRef.current) return;
+              updateNodesAndSave(previous => previous.map(node => node.id === nodeId && node.type === 'image'
+                ? { ...removeImageVariant(node, variantId), updatedAt: Date.now() } : node));
+            }}
+            onSelectVariant={(nodeId, variantId) => {
+              if (isCurrentBoardLockedRef.current) return;
+              updateNodesAndSave(previous => previous.map(node => node.id === nodeId && node.type === 'image'
+                ? { ...selectImageVariant(node, variantId), updatedAt: Date.now() } : node));
+            }}
+            onSelectSources={sourceIds => {
+              setSelectedNodeIds(new Set(sourceIds));
+            }}
+            onApplyNodeParams={nodeParams => {
+              setModelParams(nodeParams);
+              saveModelParams(selectedModelId, nodeParams);
+              setIsInspectorOpen(true);
+              setInspectorOpenState(true);
+              showToast('已成功套用節點的生成參數至 Inspector！');
+            }}
+          />
+        )}
 
-      {/* Model Parameter Inspector Panel */}
-      <InspectorPanel
-        isOpen={isInspectorOpen}
-        onClose={() => {
-          setIsInspectorOpen(false);
-          setInspectorOpenState(false);
-        }}
-        selectedModelId={selectedModelId}
-        onOpenModelModal={() => setIsModelModalOpen(true)}
-        params={modelParams}
-        onParamsChange={newParams => {
-          setModelParams(newParams);
-          saveModelParams(selectedModelId, newParams);
-        }}
-        selectedNodes={currentBoardNodes.filter(n => selectedNodeIds.has(n.id))}
-        onGenerate={handleExecute}
-        onApplyNodeParams={nodeParams => {
-          setModelParams(nodeParams);
-          saveModelParams(selectedModelId, nodeParams);
-          showToast('已將節點參數成功套用至目前設定！');
-        }}
-        isGenerating={activeJobCount > 0}
-        locale={locale}
-      />
+        {/* Model Parameter Inspector Panel */}
+        {isInspectorOpen && (
+          <InspectorPanel
+            isOpen={isInspectorOpen}
+            onClose={() => {
+              setIsInspectorOpen(false);
+              setInspectorOpenState(false);
+            }}
+            selectedModelId={selectedModelId}
+            onOpenModelModal={() => setIsModelModalOpen(true)}
+            params={modelParams}
+            onParamsChange={newParams => {
+              setModelParams(newParams);
+              saveModelParams(selectedModelId, newParams);
+            }}
+            selectedNodes={currentBoardNodes.filter(n => selectedNodeIds.has(n.id))}
+            onGenerate={handleExecute}
+            onApplyNodeParams={nodeParams => {
+              setModelParams(nodeParams);
+              saveModelParams(selectedModelId, nodeParams);
+              showToast('已將節點參數成功套用至目前設定！');
+            }}
+            isGenerating={activeJobCount > 0}
+            locale={locale}
+          />
+        )}
+      </Suspense>
 
       {/* Canvas Side Parameters Drawer Arrow Toggle Button */}
       <button
