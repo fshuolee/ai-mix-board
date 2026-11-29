@@ -34,6 +34,7 @@ import {
   handleOAuthCallback,
   isAuthPopupInProgress,
   signInWithGooglePopup,
+  initiateOAuthImplicit,
 } from './services/googleAuthService';
 import {
   listProjects,
@@ -830,15 +831,39 @@ const App: React.FC = () => {
     setRetryProjectLoadTrigger(c => c + 1);
   }, []);
 
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [reconnectError, setReconnectError] = useState<string | null>(null);
+
   const handleReconnectFromCanvas = useCallback(async () => {
+    if (isReconnecting) return;
+    setIsReconnecting(true);
+    setReconnectError(null);
     try {
       await signInWithGooglePopup(undefined, user?.email);
       setProjectDataError(null);
+      setReconnectError(null);
       setRetryProjectLoadTrigger(c => c + 1);
     } catch (err: any) {
       console.warn('Reconnect failed from canvas overlay:', err);
+      if (err?.code === 'POPUP_BLOCKED') {
+        // Automatically fall back to same-tab redirect when mobile/PWA blocks popups
+        initiateOAuthImplicit();
+        return;
+      }
+      setReconnectError(err?.message || '彈窗登入失敗，請改用跳轉登入');
+    } finally {
+      setIsReconnecting(false);
     }
-  }, [user?.email]);
+  }, [isReconnecting, user?.email]);
+
+  const handleRedirectReconnect = useCallback(() => {
+    setReconnectError(null);
+    try {
+      initiateOAuthImplicit();
+    } catch (err: any) {
+      setReconnectError(err?.message || '無法啟動跳轉登入');
+    }
+  }, []);
 
   // 4. Auto-save graph to Google Sheet (Debounced & Concurrency-Controlled)
   const isSavingSheetRef = useRef(false);
@@ -4236,15 +4261,43 @@ const App: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-center gap-2.5 w-full mt-1">
+                <div className="flex flex-col items-center justify-center gap-2 w-full mt-1">
                   {isAuthErr ? (
-                    <button
-                      onClick={handleReconnectFromCanvas}
-                      className="w-full px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg shadow-amber-600/25 flex items-center justify-center gap-2 transition-colors active:scale-95 cursor-pointer"
-                    >
-                      <LogIn className="w-4 h-4" />
-                      <span>重新連線</span>
-                    </button>
+                    <>
+                      <button
+                        onClick={handleReconnectFromCanvas}
+                        disabled={isReconnecting}
+                        className="w-full px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold shadow-lg shadow-amber-600/25 flex items-center justify-center gap-2 transition-colors active:scale-95 cursor-pointer"
+                      >
+                        {isReconnecting ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <LogIn className="w-4 h-4" />
+                        )}
+                        <span>{isReconnecting ? '連線中...' : '重新連線'}</span>
+                      </button>
+
+                      {reconnectError && (
+                        <p className="text-[11px] text-amber-300/90 leading-snug">{reconnectError}</p>
+                      )}
+
+                      <div className="flex items-center justify-center gap-2 w-full">
+                        <button
+                          type="button"
+                          onClick={handleRedirectReconnect}
+                          className="flex-1 px-3 py-2 rounded-xl bg-gray-800/80 hover:bg-gray-800 text-gray-300 text-xs font-medium border border-gray-700/80 transition-colors cursor-pointer"
+                        >
+                          跳轉登入
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsAuthModalOpen(true)}
+                          className="flex-1 px-3 py-2 rounded-xl bg-gray-800/80 hover:bg-gray-800 text-gray-300 text-xs font-medium border border-gray-700/80 transition-colors cursor-pointer"
+                        >
+                          帳號設定
+                        </button>
+                      </div>
+                    </>
                   ) : (
                     <button
                       onClick={handleRetryLoadProject}

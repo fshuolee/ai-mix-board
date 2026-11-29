@@ -84,14 +84,8 @@ const TopNavigation: React.FC<TopNavigationProps> = ({
       await signInWithGooglePopup(undefined, hintEmail || user?.email);
     } catch (err: any) {
       console.warn('Direct Google popup login failed', err);
-      // Only open auth settings modal if Client ID is missing or invalid config
-      const isMissingConfig =
-        err?.message?.includes('Client ID') ||
-        err?.message?.includes('尚未設定') ||
-        err?.message?.includes('origin_mismatch');
-      if (isMissingConfig) {
-        onOpenAuthModal();
-      }
+      // Open auth settings modal on failure so user is never left with a silent dead click
+      onOpenAuthModal();
     } finally {
       setIsDirectLoggingIn(false);
     }

@@ -462,6 +462,8 @@ export async function handleOAuthCallback(): Promise<{ success: boolean; profile
 }
 
 let activePopupPromise: Promise<GoogleUserProfile> | null = null;
+let activePopupStartedAt = 0;
+let activePopupCancel: (() => void) | null = null;
 let isAuthPopupActive = false;
 let popupCooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -471,12 +473,16 @@ export function isAuthPopupInProgress(): boolean {
 
 /**
  * 4. Login using Google Identity Services (GIS) Token Client popup
- * Guaranteed single popup: deduplicates concurrent calls until full profile fetch completes.
+ * Deduplicates rapid double-clicks, but self-heals if a mobile/PWA popup was closed or blocked
+ * without invoking GIS's error_callback.
  */
 export function signInWithGooglePopup(customClientId?: string, hintEmail?: string): Promise<GoogleUserProfile> {
-  // If a popup is ALREADY active, reuse the existing promise to prevent multiple windows
+  // Deduplicate rapid clicks within 4s; if older than 4s, assume previous popup was abandoned/blocked on mobile
   if (activePopupPromise) {
-    return activePopupPromise;
+    if (Date.now() - activePopupStartedAt < 4000) {
+      return activePopupPromise;
+    }
+    activePopupCancel?.();
   }
 
   const clientId = customClientId || getCustomClientId();
@@ -490,7 +496,7 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
   }
 
   if (typeof window === 'undefined' || !window.google?.accounts?.oauth2) {
-    return Promise.reject(new Error('Google Identity Services SDK 載入中，請稍候重試。'));
+    return Promise.reject(new Error('Google 登入元件尚未載入完成，請改用跳轉登入或稍候重試。'));
   }
 
   if (popupCooldownTimer) {
@@ -498,12 +504,20 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
     popupCooldownTimer = null;
   }
   isAuthPopupActive = true;
+  activePopupStartedAt = Date.now();
 
   activePopupPromise = new Promise((resolve, reject) => {
     let settled = false;
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
 
     const finish = () => {
+      if (safetyTimer) {
+        clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
       activePopupPromise = null;
+      activePopupCancel = null;
+      activePopupStartedAt = 0;
       // Retain popup active flag briefly so window focus events right after popup close don't trigger secondary auth checks
       if (popupCooldownTimer) {
         clearTimeout(popupCooldownTimer);
@@ -513,6 +527,24 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
         popupCooldownTimer = null;
       }, 1500);
     };
+
+    activePopupCancel = () => {
+      if (settled) return;
+      settled = true;
+      finish();
+      reject(new Error('先前的登入視窗未回應，已重新發起連線。'));
+    };
+
+    // Guard against mobile browsers / PWAs that close or block popups without firing error_callback
+    safetyTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        finish();
+        const timeoutErr = new Error('登入視窗沒有回應或被瀏覽器阻擋，建議改用「跳轉登入」。') as any;
+        timeoutErr.code = 'POPUP_TIMEOUT';
+        reject(timeoutErr);
+      }
+    }, 45000);
 
     try {
       const client = window.google.accounts.oauth2.initTokenClient({
@@ -544,7 +576,14 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
           if (settled) return;
           settled = true;
           finish();
-          reject(new Error(err?.message || 'Google 登入失敗或已取消'));
+          const isBlocked = err?.type === 'popup_failed_to_open';
+          const outErr = new Error(
+            isBlocked
+              ? '瀏覽器阻擋了彈出視窗，請改用「跳轉登入」。'
+              : (err?.message || 'Google 登入失敗或已取消')
+          ) as any;
+          if (isBlocked) outErr.code = 'POPUP_BLOCKED';
+          reject(outErr);
         },
       });
 
