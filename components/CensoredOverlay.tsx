@@ -19,26 +19,23 @@ export const CensoredLockedIndicator: React.FC<CensoredLockedIndicatorProps> = (
     <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none select-none">
       <button
         type="button"
-        onClick={onOpenUnlockModal}
-        className="pointer-events-auto flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-gray-900/85 hover:bg-gray-900/95 border border-amber-500/40 hover:border-amber-400 text-amber-200 hover:text-white shadow-2xl backdrop-blur-lg transition-all transform hover:scale-105 cursor-pointer ring-1 ring-amber-500/20 group"
-        title="點擊輸入密碼解鎖 (Alt+L)"
+        onPointerDown={e => e.stopPropagation()}
+        onPointerUp={e => e.stopPropagation()}
+        onClick={e => {
+          e.stopPropagation();
+          onOpenUnlockModal();
+        }}
+        className="pointer-events-auto flex items-center gap-3 px-5 py-3 rounded-2xl bg-gray-900/90 hover:bg-gray-900 border border-amber-500/40 hover:border-amber-400 text-amber-100 hover:text-white shadow-2xl backdrop-blur-lg transition-all hover:scale-[1.03] active:scale-95 cursor-pointer ring-1 ring-amber-500/20 group"
       >
-        <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 group-hover:bg-amber-500/30 transition-colors">
+        <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 group-hover:bg-amber-500/30 transition-colors shrink-0">
           <Lock className="w-4 h-4" />
         </div>
         <div className="text-left">
-          <div className="text-xs font-semibold tracking-wide flex items-center gap-1.5">
-            <span>{boardName ? `畫布「${boardName}」已鎖定` : '機敏保護畫布已鎖定'}</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
-              已保護
-            </span>
+          <div className="text-sm font-semibold tracking-wide text-white">
+            {boardName ? `${boardName} 已鎖定` : '畫布已鎖定'}
           </div>
-          <div className="text-[11px] text-gray-400 flex items-center gap-1.5 mt-0.5">
-            <span>點擊或按</span>
-            <kbd className="px-1.5 py-0.2 rounded bg-gray-800 text-gray-300 font-mono text-[10px] border border-gray-700">
-              Alt+L
-            </kbd>
-            <span>輸入密碼解鎖</span>
+          <div className="text-xs text-amber-300/90 mt-0.5">
+            點擊輸入密碼解鎖
           </div>
         </div>
       </button>
@@ -268,22 +265,11 @@ export const CensoredUnlockModal: React.FC<CensoredUnlockModalProps> = ({
                 className="flex-1 py-2 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-medium text-xs shadow-lg shadow-blue-500/25 transition-all cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <Unlock className="w-3.5 h-3.5" />
-                <span>解鎖畫布 (Enter)</span>
+                <span>解鎖畫布</span>
               </button>
             </div>
           </form>
         )}
-
-        {/* Keyboard Shortcut and Session Tip */}
-        <div className="mt-5 pt-3 border-t border-gray-800/80 w-full flex items-center justify-between text-[11px] text-gray-400">
-          <span className="flex items-center gap-1">
-            <span className="px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-gray-300 font-mono text-[10px]">
-              Alt + L
-            </span>
-            <span>快速鎖定 / 解鎖</span>
-          </span>
-          <span className="text-gray-500">本輪解鎖後免重複輸入</span>
-        </div>
       </div>
     </Modal>
   );

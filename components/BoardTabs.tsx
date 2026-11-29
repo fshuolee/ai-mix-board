@@ -538,9 +538,6 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
             <span className="hidden sm:inline">
               {isCensoredUnlocked ? t('board.lockUnlocked', locale) : t('board.lockLocked', locale)}
             </span>
-            <span className="hidden sm:inline text-[10px] font-mono text-gray-400/90 ml-0.5 px-1 py-0.2 bg-black/40 rounded border border-white/10">
-              Alt+L
-            </span>
           </button>
         )}
       </div>
