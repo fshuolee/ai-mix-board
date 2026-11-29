@@ -312,6 +312,64 @@ export async function uploadAssetToDrive(
 /**
  * Fetch image asset blob from Google Drive API, with local IndexedDB caching.
  */
+const MAX_CONCURRENT_DRIVE_DOWNLOADS = 6;
+let activeDriveDownloads = 0;
+const driveDownloadQueue: Array<() => void> = [];
+const inFlightDriveDownloads = new Map<string, Promise<Blob | null>>();
+
+function acquireDriveDownloadSlot(): Promise<void> {
+  if (activeDriveDownloads < MAX_CONCURRENT_DRIVE_DOWNLOADS) {
+    activeDriveDownloads++;
+    return Promise.resolve();
+  }
+  return new Promise(resolve => {
+    driveDownloadQueue.push(() => {
+      activeDriveDownloads++;
+      resolve();
+    });
+  });
+}
+
+function releaseDriveDownloadSlot(): void {
+  activeDriveDownloads = Math.max(0, activeDriveDownloads - 1);
+  const next = driveDownloadQueue.shift();
+  if (next) next();
+}
+
+function isRetryableDriveError(err: any): boolean {
+  const status = err?.status;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const msg = String(err?.message || '').toLowerCase();
+  if (status === 403 && (msg.includes('rate') || msg.includes('limit') || msg.includes('quota'))) {
+    return true;
+  }
+  return err instanceof TypeError || msg.includes('failed to fetch') || msg.includes('network');
+}
+
+async function fetchDriveMediaBlobWithRetry(token: string, fileId: string): Promise<Blob> {
+  let lastErr: any;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await driveFetch(
+        `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
+        token
+      );
+      return await res.blob();
+    } catch (err: any) {
+      lastErr = err;
+      if (attempt < 2 && isRetryableDriveError(err)) {
+        const delay = 400 * Math.pow(2, attempt) + Math.floor(Math.random() * 200);
+        await new Promise(r => setTimeout(r, delay));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 export async function getAssetBlobFromDrive(token: string, fileId: string): Promise<Blob | null> {
   // Check local IndexedDB cache first
   try {
@@ -328,46 +386,55 @@ export async function getAssetBlobFromDrive(token: string, fileId: string): Prom
     return null;
   }
 
-  // Fetch from Google Drive API
-  try {
-    const res = await driveFetch(
-      `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-      token
-    );
-    const blob = await res.blob();
-    // Cache in IndexedDB for subsequent requests
-    await storeImage(fileId, blob, undefined, true);
-    return blob;
-  } catch (err: any) {
-    if (err.status === 404 || (err.message && err.message.toLowerCase().includes('not found'))) {
-      console.warn(`Asset ${fileId} not found in Drive (404). Attempting fallback to Drive快取檔案...`);
-      try {
-        const shortId = fileId.slice(0, 8);
-        const q = `name contains 'Drive快取檔案 (${shortId}' and trashed = false`;
-        const searchRes = await driveFetch(
-          `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=1`,
-          token
-        );
-        const searchData = await searchRes.json();
-        if (searchData.files && searchData.files.length > 0) {
-          const fallbackId = searchData.files[0].id;
-          const fallbackRes = await driveFetch(
-            `https://www.googleapis.com/drive/v3/files/${fallbackId}?alt=media`,
+  // Deduplicate concurrent downloads of the same Drive file across duplicate nodes
+  const existingPromise = inFlightDriveDownloads.get(fileId);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const downloadPromise = (async (): Promise<Blob | null> => {
+    await acquireDriveDownloadSlot();
+    try {
+      const cachedAfterWait = await getImage(fileId).catch(() => null);
+      if (cachedAfterWait) return cachedAfterWait;
+
+      const blob = await fetchDriveMediaBlobWithRetry(token, fileId);
+      // Cache in IndexedDB for subsequent requests
+      await storeImage(fileId, blob, undefined, true);
+      return blob;
+    } catch (err: any) {
+      if (err.status === 404 || (err.message && err.message.toLowerCase().includes('not found'))) {
+        console.warn(`Asset ${fileId} not found in Drive (404). Attempting fallback to Drive快取檔案...`);
+        try {
+          const shortId = fileId.slice(0, 8);
+          const q = `name contains 'Drive快取檔案 (${shortId}' and trashed = false`;
+          const searchRes = await driveFetch(
+            `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=1`,
             token
           );
-          const blob = await fallbackRes.blob();
-          await storeImage(fileId, blob, undefined, true);
-          await storeImage(fallbackId, blob, undefined, true);
-          return blob;
+          const searchData = await searchRes.json();
+          if (searchData.files && searchData.files.length > 0) {
+            const fallbackId = searchData.files[0].id;
+            const blob = await fetchDriveMediaBlobWithRetry(token, fallbackId);
+            await storeImage(fileId, blob, undefined, true);
+            await storeImage(fallbackId, blob, undefined, true);
+            return blob;
+          }
+        } catch (fallbackErr) {
+          console.warn('Fallback search failed for asset:', fileId, fallbackErr);
         }
-      } catch (fallbackErr) {
-        console.warn('Fallback search failed for asset:', fileId, fallbackErr);
+      } else {
+        console.error(`Failed to download asset ${fileId} from Drive:`, err);
       }
-    } else {
-      console.error(`Failed to download asset ${fileId} from Drive:`, err);
+      return null;
+    } finally {
+      releaseDriveDownloadSlot();
+      inFlightDriveDownloads.delete(fileId);
     }
-    return null;
-  }
+  })();
+
+  inFlightDriveDownloads.set(fileId, downloadPromise);
+  return downloadPromise;
 }
 
 /**

@@ -3,7 +3,7 @@ import { Loader2, Copy, ClipboardCopy, Trash2, ExternalLink, HardDrive, Download
 import type { CanvasNode, TextNode, ImageNode, VideoNode } from '../types';
 import { getImage } from '../services/dbService';
 import { getAssetBlobFromDrive } from '../services/googleDriveService';
-import { getAccessToken } from '../services/googleAuthService';
+import { getAccessToken, subscribeAuth } from '../services/googleAuthService';
 import { fetchImageBlob } from '../services/atlasCloudService';
 import { loadNodeImage } from '../services/imageInputService';
 import { hasImageEdits, renderEditedImage } from '../utils/imageEditing';
@@ -78,6 +78,20 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
   });
   const [isLoadingImage, setIsLoadingImage] = useState(false);
   const [videoLoadError, setVideoLoadError] = useState(false);
+  const [authTokenVersion, setAuthTokenVersion] = useState(0);
+
+  // When user reconnects Google Auth (new valid access token), retry any media that failed to load
+  useEffect(() => {
+    if (!isMedia) return;
+    let lastToken = getAccessToken();
+    return subscribeAuth(u => {
+      const nextToken = u && !u.isExpired ? u.accessToken : null;
+      if (nextToken && nextToken !== lastToken) {
+        lastToken = nextToken;
+        setAuthTokenVersion(v => v + 1);
+      }
+    });
+  }, [isMedia]);
 
   useEffect(() => {
     setVideoLoadError(false);
@@ -156,9 +170,15 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
             }
             setImageUrl(url);
           } else {
+            // Never fall back to driveViewLink (it is an HTML Drive viewer page, not a valid <img> src)
             const directUrl =
-              (mediaNode?.content && (mediaNode.content.startsWith('http://') || mediaNode.content.startsWith('https://') || mediaNode.content.startsWith('data:')) ? mediaNode.content : null) ||
-              (mediaNode?.driveViewLink && (mediaNode.driveViewLink.startsWith('http://') || mediaNode.driveViewLink.startsWith('https://')) ? mediaNode.driveViewLink : null);
+              mediaNode?.content &&
+              (mediaNode.content.startsWith('http://') ||
+                mediaNode.content.startsWith('https://') ||
+                mediaNode.content.startsWith('data:')) &&
+              !mediaNode.content.includes('drive.google.com/file/')
+                ? mediaNode.content
+                : null;
 
             if (directUrl) {
               nodeObjectUrlCache.set(targetFileId, directUrl);
@@ -181,7 +201,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
         isCancelled = true;
       };
     }
-  }, [node.id, assetNodeId, mediaNode?.driveFileId, mediaNode?.content, node.type, node.status, targetFileId, isMedia]);
+  }, [node.id, assetNodeId, mediaNode?.driveFileId, mediaNode?.content, node.type, node.status, targetFileId, isMedia, authTokenVersion]);
 
   const imageEdits = node.type === 'image' ? node.imageEdits : undefined;
   useEffect(() => {
@@ -614,6 +634,12 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
               className={`w-full h-full object-contain rounded-xl ${hasImageEdits(imageEdits) ? 'image-transparency-grid' : ''}`}
               draggable={false}
               referrerPolicy="no-referrer"
+              onError={() => {
+                if (targetFileId) nodeObjectUrlCache.delete(targetFileId);
+                if (mediaNode?.content) nodeObjectUrlCache.delete(mediaNode.content);
+                if (mediaNode?.driveFileId) nodeObjectUrlCache.delete(mediaNode.driveFileId);
+                setImageUrl(null);
+              }}
             /> : <span className="text-xs text-gray-400">{previewError || '正在套用圖片修改...'}</span>
           ) : (
             <div className="text-gray-500 text-xs text-center p-3 flex flex-col items-center justify-center gap-2">
