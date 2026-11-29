@@ -18,6 +18,9 @@ import {
   Trash2,
   Cloud,
   Languages,
+  Lock,
+  UploadCloud,
+  DownloadCloud,
 } from 'lucide-react';
 import { getLocalCacheStats, clearAllLocalImages, LocalCacheStats } from '../services/dbService';
 import {
@@ -41,6 +44,12 @@ import {
   getCorsProxy,
   setCustomCorsProxy,
 } from '../services/atlasCloudService';
+import {
+  getCloudVaultInfo,
+  uploadEncryptedVault,
+  downloadAndDecryptVault,
+  CloudVaultInfo,
+} from '../services/keyVaultService';
 import { GoogleUserProfile } from '../types';
 import { Locale } from '../services/i18n';
 import { useConfirm } from './ui/ConfirmDialog';
@@ -82,6 +91,10 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
   const [isClearingCache, setIsClearingCache] = useState(false);
   const confirm = useConfirm();
   const [cacheClearedSuccess, setCacheClearedSuccess] = useState(false);
+  const [vaultPassphrase, setVaultPassphrase] = useState('');
+  const [cloudVaultInfo, setCloudVaultInfo] = useState<CloudVaultInfo | null>(null);
+  const [vaultBusy, setVaultBusy] = useState<'upload' | 'download' | null>(null);
+  const [vaultStatus, setVaultStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadCacheStats = async () => {
     try {
@@ -100,9 +113,81 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
       setClientId(getCustomClientId());
       setError(null);
       setAtlasTestResult(null);
+      setVaultPassphrase('');
+      setVaultStatus(null);
       loadCacheStats();
+
+      if (user?.accessToken && !user.isExpired) {
+        getCloudVaultInfo(user.accessToken)
+          .then(info => setCloudVaultInfo(info))
+          .catch(() => setCloudVaultInfo(null));
+      } else {
+        setCloudVaultInfo(null);
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, user?.accessToken, user?.isExpired]);
+
+  const handleUploadVault = async () => {
+    if (!user?.accessToken || user.isExpired) {
+      setVaultStatus({ ok: false, text: '請先連線 Google 帳號' });
+      return;
+    }
+    if (vaultPassphrase.trim().length < 4) {
+      setVaultStatus({ ok: false, text: '同步密碼至少需 4 個字元' });
+      return;
+    }
+    setVaultBusy('upload');
+    setVaultStatus(null);
+    try {
+      // Save locally first so cloud and local stay in sync
+      setCustomApiKey(apiKey);
+      setCustomAtlasCloudApiKey(atlasApiKey);
+      setCustomCorsProxy(corsProxy);
+      const info = await uploadEncryptedVault(
+        user.accessToken,
+        { geminiApiKey: apiKey, atlasApiKey, corsProxy },
+        vaultPassphrase
+      );
+      setCloudVaultInfo(info);
+      setVaultPassphrase('');
+      setVaultStatus({ ok: true, text: '已加密上傳至 Google Drive' });
+      onAuthChange();
+    } catch (err: any) {
+      setVaultStatus({ ok: false, text: err?.message || '加密上傳失敗' });
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleDownloadVault = async () => {
+    if (!user?.accessToken || user.isExpired) {
+      setVaultStatus({ ok: false, text: '請先連線 Google 帳號' });
+      return;
+    }
+    if (!vaultPassphrase.trim()) {
+      setVaultStatus({ ok: false, text: '請輸入同步密碼' });
+      return;
+    }
+    setVaultBusy('download');
+    setVaultStatus(null);
+    try {
+      const restored = await downloadAndDecryptVault(user.accessToken, vaultPassphrase);
+      setApiKey(restored.geminiApiKey);
+      setAtlasApiKey(restored.atlasApiKey);
+      setCorsProxy(restored.corsProxy);
+      setCustomApiKey(restored.geminiApiKey);
+      setCustomAtlasCloudApiKey(restored.atlasApiKey);
+      setCustomCorsProxy(restored.corsProxy);
+      setVaultPassphrase('');
+      const count = [restored.geminiApiKey, restored.atlasApiKey].filter(Boolean).length;
+      setVaultStatus({ ok: true, text: `已解密並還原 ${count} 組金鑰` });
+      onAuthChange();
+    } catch (err: any) {
+      setVaultStatus({ ok: false, text: err?.message || '下載解密失敗' });
+    } finally {
+      setVaultBusy(null);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -644,6 +729,64 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
               <span>儲存金鑰</span>
             </button>
           </div>
+
+          {/* E2EE Cloud Vault Sync (AES-256-GCM to Google Drive) */}
+          {user && !user.isExpired && (
+            <div className="pt-3 border-t border-gray-700/60 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
+                  <Lock className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  <span>雲端加密同步 (AES-256)</span>
+                </div>
+                <span className="text-[11px] text-gray-400">
+                  {cloudVaultInfo
+                    ? `已有備份${cloudVaultInfo.modifiedTime ? ` · ${new Date(cloudVaultInfo.modifiedTime).toLocaleDateString()}` : ''}`
+                    : '尚未備份'}
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="password"
+                  value={vaultPassphrase}
+                  onChange={e => {
+                    setVaultPassphrase(e.target.value);
+                    if (vaultStatus) setVaultStatus(null);
+                  }}
+                  placeholder="輸入同步密碼（僅本機加解密）"
+                  autoComplete="off"
+                  className="flex-1 min-w-0 px-3 py-1.5 bg-gray-900 border border-gray-700 rounded-lg text-white text-xs placeholder-gray-500 focus:outline-none focus:border-indigo-500"
+                />
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleUploadVault}
+                    disabled={Boolean(vaultBusy) || vaultPassphrase.trim().length < 4}
+                    className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+                    <span>{vaultBusy === 'upload' ? '加密中...' : '加密上傳'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadVault}
+                    disabled={Boolean(vaultBusy) || !cloudVaultInfo || !vaultPassphrase.trim()}
+                    className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:opacity-45 text-gray-200 border border-gray-700 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <DownloadCloud className="w-3.5 h-3.5 shrink-0" />
+                    <span>{vaultBusy === 'download' ? '解密中...' : '下載還原'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {vaultStatus && (
+                <p className={`text-xs ${vaultStatus.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {vaultStatus.ok ? '✓ ' : '✕ '}
+                  {vaultStatus.text}
+                </p>
+              )}
+            </div>
+          )}
         </form>
 
         {/* Section 3: Local Cache Management */}
