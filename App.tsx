@@ -4027,12 +4027,12 @@ const App: React.FC = () => {
 
   // Proactive lost asset check (scan only, non-destructive)
   useEffect(() => {
-    if (isRescueLocked || isLoadingProjectData || !currentProject?.id) return;
+    if (isRescueLocked || isLoadingProjectData || !currentProject?.id || !user || user.isExpired || projectDataError) return;
     const timer = setTimeout(async () => {
       handleScanLostAssets(true);
     }, 2000);
     return () => clearTimeout(timer);
-  }, [currentProject?.id, isLoadingProjectData, isRescueLocked, handleScanLostAssets]);
+  }, [currentProject?.id, isLoadingProjectData, isRescueLocked, user?.isExpired, projectDataError, handleScanLostAssets]);
 
   return (
     <div className="w-screen h-dvh relative select-none overflow-hidden bg-gray-950 font-sans text-gray-100">

@@ -136,7 +136,7 @@ export async function getValidAccessToken(): Promise<string | null> {
     return user.accessToken;
   }
   const refreshed = await refreshGoogleToken();
-  return refreshed || user.accessToken;
+  return refreshed || null;
 }
 
 export function subscribeAuth(listener: AuthListener): () => void {
