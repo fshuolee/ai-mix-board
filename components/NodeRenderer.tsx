@@ -249,6 +249,11 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isSpacePressed || isEditing) return;
     if (e.button !== 0) return; // Ignore right click or middle click
+    // Never hijack pointerdown/drag when interacting with controls inside a node
+    if ((e.target as HTMLElement)?.closest?.('button, a, input, textarea, select')) {
+      e.stopPropagation();
+      return;
+    }
     e.stopPropagation();
 
     pointerDownPosRef.current = { x: e.clientX, y: e.clientY, wasSelected: isSelected };
@@ -455,24 +460,26 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
 
       {/* 1. Generating Placeholder State */}
       {node.status === 'generating' && (
-        <div className="w-full h-full relative flex flex-col justify-between p-3.5 overflow-hidden select-none">
+        <div className="w-full h-full relative flex flex-col justify-between gap-2 p-3 overflow-hidden select-none">
           {/* Shimmer gradient overlay */}
           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-blue-500/10 to-transparent -translate-x-full animate-shimmer pointer-events-none" />
 
           {/* Top Bar: Model Badge & Cancel Button */}
-          <div className="flex items-center justify-between gap-2 z-10">
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 text-[10px] font-medium backdrop-blur-sm shadow-sm">
-              <Sparkles className="w-3 h-3 text-amber-300 animate-pulse" />
-              <span className="truncate max-w-[130px]">{node.generationModel || 'Gemini'}</span>
+          <div className="flex items-center justify-between gap-1.5 z-10 min-w-0 shrink-0">
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 text-[10px] font-medium backdrop-blur-sm shadow-sm min-w-0">
+              <Sparkles className="w-3 h-3 text-amber-300 animate-pulse shrink-0" />
+              <span className="truncate">{node.generationModel || 'Gemini'}</span>
             </div>
 
             {onDeleteNode && (
               <button
+                type="button"
+                onPointerDown={e => e.stopPropagation()}
                 onClick={e => {
                   e.stopPropagation();
                   onDeleteNode(node.id);
                 }}
-                className="p-1 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800/80 transition-colors pointer-events-auto"
+                className="p-1 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800/80 transition-colors pointer-events-auto shrink-0 cursor-pointer"
                 title="取消此生成任務"
               >
                 <X className="w-3.5 h-3.5" />
@@ -481,22 +488,22 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           </div>
 
           {/* Center: Spinner and Status Text */}
-          <div className="flex flex-col items-center gap-2.5 my-auto text-center px-2 z-10">
-            <div className="relative flex items-center justify-center">
-              <div className="w-10 h-10 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
-              <Sparkles className="w-4 h-4 text-blue-400 absolute animate-pulse" />
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 text-center px-1 z-10 overflow-hidden">
+            <div className="relative flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
+              <Sparkles className="w-3.5 h-3.5 text-blue-400 absolute animate-pulse" />
             </div>
 
-            <div className="space-y-1">
-              <div className="text-xs font-semibold text-white flex items-center justify-center gap-1">
+            <div className="space-y-0.5 min-w-0 max-w-full">
+              <div className="text-xs font-semibold text-white flex items-center justify-center gap-1 truncate">
                 <span>AI 生成處理中</span>
-                <span className="flex gap-0.5 ml-0.5">
+                <span className="flex gap-0.5 ml-0.5 shrink-0">
                   <span className="w-1 h-1 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.3s]" />
                   <span className="w-1 h-1 rounded-full bg-blue-400 animate-bounce [animation-delay:-0.15s]" />
                   <span className="w-1 h-1 rounded-full bg-blue-400 animate-bounce" />
                 </span>
               </div>
-              <p className="text-[10px] text-blue-300/70 font-medium">
+              <p className="text-[10px] text-blue-300/70 font-medium truncate">
                 可繼續在畫布上進行操作
               </p>
             </div>
@@ -504,7 +511,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
 
           {/* Bottom Bar: Prompt Snippet */}
           {node.generationPrompt ? (
-            <div className="w-full pt-1.5 border-t border-gray-800/80 z-10">
+            <div className="w-full pt-1.5 border-t border-gray-800/80 z-10 shrink-0 min-w-0">
               <p
                 className="text-[10px] text-gray-400 truncate text-center font-sans px-1"
                 title={node.generationPrompt}
@@ -513,26 +520,28 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
               </p>
             </div>
           ) : (
-            <div className="h-2" />
+            <div className="h-1 shrink-0" />
           )}
         </div>
       )}
 
       {/* 2. Error State */}
       {node.status === 'error' && (
-        <div className="w-full h-full relative flex flex-col items-center justify-between p-3.5 overflow-hidden select-none bg-red-950/20 border-2 border-red-500/40 rounded-2xl">
-          <div className="w-full flex items-center justify-between z-10">
-            <span className="text-[10px] font-mono text-red-400 font-semibold uppercase tracking-wider flex items-center gap-1">
-              <AlertCircle className="w-3 h-3 text-red-400" />
-              <span>生成失敗</span>
+        <div className="w-full h-full relative flex flex-col justify-between gap-2 p-3 overflow-hidden select-none bg-red-950/20 border-2 border-red-500/40 rounded-xl">
+          <div className="w-full flex items-center justify-between gap-1.5 z-10 shrink-0 min-w-0">
+            <span className="text-[10px] font-mono text-red-400 font-semibold uppercase tracking-wider flex items-center gap-1 truncate">
+              <AlertCircle className="w-3 h-3 text-red-400 shrink-0" />
+              <span className="truncate">生成失敗</span>
             </span>
             {onDeleteNode && (
               <button
+                type="button"
+                onPointerDown={e => e.stopPropagation()}
                 onClick={e => {
                   e.stopPropagation();
                   onDeleteNode(node.id);
                 }}
-                className="p-1 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800/80 transition-colors pointer-events-auto cursor-pointer"
+                className="p-1 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800/80 transition-colors pointer-events-auto cursor-pointer shrink-0"
                 title="清除此錯誤節點"
               >
                 <X className="w-3.5 h-3.5" />
@@ -540,47 +549,55 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
             )}
           </div>
 
-          <div className="flex flex-col items-center gap-2 my-auto text-center px-2 z-10 w-full">
-            <div className="p-2.5 rounded-full bg-red-500/15 border border-red-500/30 text-red-400 shadow-inner">
-              <AlertCircle className="w-6 h-6" />
-            </div>
+          <div
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col items-center justify-center gap-1.5 text-center px-1 z-10 w-full"
+            onWheel={e => {
+              if (e.currentTarget.scrollHeight > e.currentTarget.clientHeight) {
+                e.stopPropagation();
+              }
+            }}
+          >
             {node.generationPrompt && (
               <div
-                className="text-[11px] text-gray-300 line-clamp-2 max-w-[220px] bg-gray-900/80 px-2.5 py-1 rounded-lg border border-gray-700/60 font-sans"
+                className="text-[11px] text-gray-300 line-clamp-2 max-w-full bg-gray-900/80 px-2 py-1 rounded-lg border border-gray-700/60 font-sans [overflow-wrap:anywhere]"
                 title={node.generationPrompt}
               >
                 "{node.generationPrompt}"
               </div>
             )}
             <p
-              className="text-[10px] text-red-300/90 line-clamp-3 max-w-[220px] leading-relaxed break-words font-mono"
+              className="text-[10px] text-red-300/90 line-clamp-3 max-w-full leading-relaxed [overflow-wrap:anywhere] font-mono"
               title={node.errorMessage}
             >
               {node.errorMessage || '請檢查網路連線或 API Key 設定。'}
             </p>
           </div>
 
-          <div className="w-full flex items-center justify-center gap-2 z-10">
+          <div className="w-full flex flex-wrap items-center justify-center gap-1.5 z-10 shrink-0">
             {onRetryNode && (
               <button
+                type="button"
+                onPointerDown={e => e.stopPropagation()}
                 onClick={e => {
                   e.stopPropagation();
                   onRetryNode(node.id);
                 }}
-                className="px-3.5 py-1.5 text-xs font-semibold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer pointer-events-auto"
+                className="px-3 py-1.5 text-xs font-semibold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer pointer-events-auto whitespace-nowrap"
                 title="重新發送此節點的生成任務"
               >
-                <RotateCw className="w-3.5 h-3.5" />
+                <RotateCw className="w-3.5 h-3.5 shrink-0" />
                 <span>重試生成</span>
               </button>
             )}
             {onDeleteNode && (
               <button
+                type="button"
+                onPointerDown={e => e.stopPropagation()}
                 onClick={e => {
                   e.stopPropagation();
                   onDeleteNode(node.id);
                 }}
-                className="px-2.5 py-1.5 text-xs text-gray-400 hover:text-gray-200 bg-gray-800/90 hover:bg-gray-700/90 rounded-xl border border-gray-700/80 transition-colors pointer-events-auto cursor-pointer"
+                className="px-2.5 py-1.5 text-xs text-gray-400 hover:text-gray-200 bg-gray-800/90 hover:bg-gray-700/90 rounded-xl border border-gray-700/80 transition-colors pointer-events-auto cursor-pointer whitespace-nowrap"
               >
                 移除
               </button>
@@ -600,6 +617,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
             onPointerDown={e => e.stopPropagation()}
             onPointerUp={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
+            onWheel={e => e.stopPropagation()}
             onKeyDown={e => {
               // Prevent spacebar or backspace from bubbling to canvas shortcuts while typing
               e.stopPropagation();
@@ -614,7 +632,14 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
             className="w-full h-full p-3 text-white bg-gray-900/60 border-0 rounded-xl resize-none focus:ring-0 focus:outline-none font-sans text-base sm:text-sm leading-relaxed select-text touch-auto"
           />
         ) : (
-          <div className="w-full h-full p-3 overflow-hidden whitespace-pre-wrap text-gray-100 text-sm leading-relaxed font-sans">
+          <div
+            className="w-full h-full p-3 overflow-y-auto overflow-x-hidden overscroll-contain whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-gray-100 text-sm leading-relaxed font-sans rounded-xl"
+            onWheel={e => {
+              if (e.currentTarget.scrollHeight > e.currentTarget.clientHeight) {
+                e.stopPropagation();
+              }
+            }}
+          >
             {(node as TextNode).content}
           </div>
         ))}
@@ -642,14 +667,16 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
               }}
             /> : <span className="text-xs text-gray-400">{previewError || '正在套用圖片修改...'}</span>
           ) : (
-            <div className="text-gray-500 text-xs text-center p-3 flex flex-col items-center justify-center gap-2">
-              <span className="font-medium text-gray-400">無法載入圖像資源</span>
+            <div className="w-full h-full min-h-0 overflow-hidden text-gray-500 text-xs text-center p-2.5 flex flex-col items-center justify-center gap-1.5">
+              <span className="font-medium text-gray-400 truncate max-w-full">無法載入圖像資源</span>
               {mediaNode?.originalFileName && (
-                <span className="text-[10px] text-gray-500 font-mono truncate max-w-[180px]" title={mediaNode.originalFileName}>
+                <span className="text-[10px] text-gray-500 font-mono truncate max-w-full px-1" title={mediaNode.originalFileName}>
                   {mediaNode.originalFileName}
                 </span>
               )}
               <button
+                type="button"
+                onPointerDown={e => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (targetFileId) nodeObjectUrlCache.delete(targetFileId);
@@ -669,7 +696,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
                     setIsLoadingImage(false);
                   }
                 }}
-                className="px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-300 transition-colors border border-gray-700"
+                className="px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-300 transition-colors border border-gray-700 shrink-0 cursor-pointer"
               >
                 重試載入
               </button>
@@ -679,10 +706,10 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           {imageUrl && <button type="button" disabled={isLocked} aria-label="編輯圖片" title="標注、擦除與裁切圖片"
             onPointerDown={event => event.stopPropagation()}
             onClick={event => { event.stopPropagation(); setIsImageEditorOpen(true); }}
-            className="absolute top-2 right-2 inline-flex items-center gap-1.5 rounded-lg border border-gray-600 bg-gray-900/90 px-2 py-1.5 text-xs text-gray-100 hover:bg-blue-700 shadow-md">
-            <Pencil className="w-3.5 h-3.5" />編輯
+            className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-lg border border-gray-600 bg-gray-900/90 px-2 py-1 text-[11px] text-gray-100 hover:bg-blue-700 shadow-md max-w-[calc(100%-0.75rem)]">
+            <Pencil className="w-3 h-3 shrink-0" /><span className="truncate">編輯</span>
           </button>}
-          {hasImageEdits(imageEdits) && <span className="absolute top-2 left-2 rounded bg-blue-950/90 px-2 py-1 text-[10px] text-blue-200 pointer-events-none">已修改</span>}
+          {hasImageEdits(imageEdits) && <span className="absolute top-1.5 left-1.5 rounded bg-blue-950/90 px-1.5 py-0.5 text-[10px] text-blue-200 pointer-events-none">已修改</span>}
           {isImageEditorOpen && !isLocked && imageUrl && <div onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()}
             onDoubleClick={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onContextMenu={event => event.stopPropagation()}>
             <Suspense fallback={null}>
@@ -694,11 +721,13 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           {/* Quick Download Hover Button for Images */}
           {onDownloadNode && (
             <button
+              type="button"
+              onPointerDown={e => e.stopPropagation()}
               onClick={e => {
                 e.stopPropagation();
                 onDownloadNode(node);
               }}
-              className="absolute bottom-1.5 right-1.5 p-1 rounded bg-gray-900/85 hover:bg-gray-800 backdrop-blur-sm border border-gray-700 text-emerald-400 hover:text-emerald-300 transition-all opacity-0 group-hover:opacity-100 shadow-md"
+              className="absolute bottom-1.5 right-1.5 p-1 rounded bg-gray-900/85 hover:bg-gray-800 backdrop-blur-sm border border-gray-700 text-emerald-400 hover:text-emerald-300 transition-all opacity-0 group-hover:opacity-100 shadow-md cursor-pointer"
               title="快速下載此圖片檔案"
             >
               <Download className="w-3.5 h-3.5" />
@@ -757,27 +786,30 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
               }}
             />
           ) : (
-            <div className="text-gray-500 text-xs text-center p-3 flex flex-col items-center justify-center gap-2">
-              <Film className="w-8 h-8 text-gray-500" />
-              <span className="font-medium text-gray-400">無法預覽影片</span>
+            <div className="w-full h-full min-h-0 overflow-hidden text-gray-500 text-xs text-center p-2.5 flex flex-col items-center justify-center gap-1.5">
+              <Film className="w-6 h-6 text-gray-500 shrink-0" />
+              <span className="font-medium text-gray-400 truncate max-w-full">無法預覽影片</span>
               {mediaNode?.originalFileName && (
-                <span className="text-[10px] text-gray-500 font-mono truncate max-w-[200px]" title={mediaNode.originalFileName}>
+                <span className="text-[10px] text-gray-500 font-mono truncate max-w-full px-1" title={mediaNode.originalFileName}>
                   {mediaNode.originalFileName}
                 </span>
               )}
-              <div className="flex items-center gap-2 mt-1">
+              <div className="flex flex-wrap items-center justify-center gap-1.5 mt-0.5">
                 {(mediaNode?.driveViewLink || (mediaNode?.content && mediaNode.content.startsWith('http'))) && (
                   <a
                     href={mediaNode.driveViewLink || mediaNode.content}
                     target="_blank"
                     rel="noreferrer noopener"
-                    className="flex items-center gap-1 px-2 py-1 rounded bg-rose-950/60 hover:bg-rose-900/80 text-[11px] text-rose-300 border border-rose-800/60 transition-colors"
+                    onPointerDown={e => e.stopPropagation()}
+                    className="flex items-center gap-1 px-2 py-1 rounded bg-rose-950/60 hover:bg-rose-900/80 text-[11px] text-rose-300 border border-rose-800/60 transition-colors whitespace-nowrap"
                   >
-                    <ExternalLink className="w-3 h-3" />
+                    <ExternalLink className="w-3 h-3 shrink-0" />
                     開啟原始影片
                   </a>
                 )}
                 <button
+                  type="button"
+                  onPointerDown={e => e.stopPropagation()}
                   onClick={async (e) => {
                     e.stopPropagation();
                     if (targetFileId) nodeObjectUrlCache.delete(targetFileId);
