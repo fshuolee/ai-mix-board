@@ -1496,6 +1496,7 @@ const App: React.FC = () => {
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     if (isProjectBusyRef.current) return;
+    if ((e.target as HTMLElement)?.closest?.('[data-canvas-overlay]')) return;
 
     // Multi-touch tracking for pinch-to-zoom & 2-finger pan on mobile/tablet
     if (e.pointerType === 'touch') {
@@ -4160,7 +4161,14 @@ const App: React.FC = () => {
 
         {/* Project Switching / Loading Overlay */}
         {isLoadingProjectData && currentProject && (
-          <div className="absolute inset-0 z-40 bg-gray-950/75 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto">
+          <div
+            data-canvas-overlay="true"
+            onPointerDown={e => e.stopPropagation()}
+            onPointerUp={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
+            onContextMenu={e => e.stopPropagation()}
+            className="absolute inset-0 z-40 bg-gray-950/75 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto"
+          >
             <div className="max-w-md w-full bg-gray-900/95 border border-gray-700/80 rounded-3xl p-7 shadow-2xl flex flex-col items-center text-center gap-4">
               <div className="relative">
                 <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600/30 to-indigo-600/30 border border-blue-500/40 flex items-center justify-center text-blue-400 shadow-inner">
@@ -4197,7 +4205,14 @@ const App: React.FC = () => {
 
         {/* Initial Connecting to Google Drive Overlay */}
         {isLoadingProjects && !currentProject && (
-          <div className="absolute inset-0 z-40 bg-gray-950/75 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto">
+          <div
+            data-canvas-overlay="true"
+            onPointerDown={e => e.stopPropagation()}
+            onPointerUp={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
+            onContextMenu={e => e.stopPropagation()}
+            className="absolute inset-0 z-40 bg-gray-950/75 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto"
+          >
             <div className="max-w-md w-full bg-gray-900/95 border border-gray-700/80 rounded-3xl p-7 shadow-2xl flex flex-col items-center text-center gap-4">
               <div className="w-16 h-16 rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shadow-inner">
                 <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
@@ -4234,7 +4249,14 @@ const App: React.FC = () => {
             /401|UNAUTHENTICATED|invalid authentication credentials|Invalid Credentials|OAuth 2|AUTH_EXPIRED/i.test(projectDataError)
           );
           return (
-            <div className="absolute inset-0 z-40 bg-gray-950/80 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto">
+            <div
+              data-canvas-overlay="true"
+              onPointerDown={e => e.stopPropagation()}
+              onPointerUp={e => e.stopPropagation()}
+              onDoubleClick={e => e.stopPropagation()}
+              onContextMenu={e => e.stopPropagation()}
+              className="absolute inset-0 z-40 bg-gray-950/80 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto"
+            >
               <div
                 className={`max-w-xs w-full bg-gray-900/95 rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 border ${
                   isAuthErr ? 'border-gray-700/80' : 'border-red-500/40'
