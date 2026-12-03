@@ -64,6 +64,10 @@ export interface UnifiedSubToolbarProps {
   touchCanvasMode?: 'pan' | 'select';
   onToggleTouchCanvasMode?: () => void;
 
+  // Full-screen pure media viewer mode
+  hasMediaNodes?: boolean;
+  onOpenMediaViewer?: () => void;
+
   locale?: Locale;
 }
 
@@ -100,6 +104,9 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
 
   touchCanvasMode = 'pan',
   onToggleTouchCanvasMode,
+
+  hasMediaNodes = false,
+  onOpenMediaViewer,
 
   locale = 'zh-TW',
 }) => {
@@ -637,6 +644,27 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
               </div>
             )}
           </div>
+        )}
+
+        {/* GROUP 7: Full-screen Pure Media Viewer */}
+        {!isLocked && onOpenMediaViewer && (
+          <>
+            <div className="w-px h-4 bg-gray-800 mx-0 sm:mx-0.5 shrink-0" />
+            <button
+              type="button"
+              onClick={onOpenMediaViewer}
+              disabled={isLoading || !hasMediaNodes}
+              className={`p-1 sm:p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+                isLoading || !hasMediaNodes
+                  ? 'opacity-30 cursor-not-allowed text-gray-500'
+                  : 'text-gray-300 hover:text-white hover:bg-gray-850 cursor-pointer'
+              }`}
+              title="純看圖模式（全螢幕瀏覽）"
+              aria-label="純看圖模式"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-indigo-400" />
+            </button>
+          </>
         )}
       </div>
 

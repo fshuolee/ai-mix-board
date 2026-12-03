@@ -101,6 +101,7 @@ const InspectorPanel = React.lazy(() =>
   import('./components/InspectorPanel').then(m => ({ default: m.InspectorPanel }))
 );
 const ContextMenu = React.lazy(() => import('./components/ContextMenu'));
+const MediaViewerModal = React.lazy(() => import('./components/MediaViewerModal'));
 import {
   getDefaultNodeSize,
   setDefaultNodeSize,
@@ -269,6 +270,7 @@ const App: React.FC = () => {
   const modelParamsRef = useRef<Record<string, any>>(modelParams);
   modelParamsRef.current = modelParams;
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(() => getInspectorOpenState());
+  const [mediaViewerTargetId, setMediaViewerTargetId] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
     setModelParams(getModelParams(selectedModelId));
@@ -4133,6 +4135,14 @@ const App: React.FC = () => {
         onRetrySelectedErrors={handleRetrySelectedErrorNodes}
         touchCanvasMode={touchCanvasMode}
         onToggleTouchCanvasMode={() => setTouchCanvasMode(prev => (prev === 'pan' ? 'select' : 'pan'))}
+        hasMediaNodes={currentBoardNodes.some(n => (n.type === 'image' || n.type === 'video') && n.status !== 'generating' && n.status !== 'error')}
+        onOpenMediaViewer={() => {
+          if (isCurrentBoardLocked) return;
+          const selectedMedia = currentBoardNodes.find(
+            n => selectedNodeIds.has(n.id) && (n.type === 'image' || n.type === 'video') && n.status !== 'generating' && n.status !== 'error'
+          );
+          setMediaViewerTargetId(selectedMedia ? selectedMedia.id : null);
+        }}
         locale={locale}
       />
 
@@ -4401,6 +4411,7 @@ const App: React.FC = () => {
               onCopyNode={node => { void handleCopy([node.id]); }}
               onRetryNode={handleRetryNode}
               onShowInfo={setInfoModalNode}
+              onOpenMediaViewer={target => setMediaViewerTargetId(target.id)}
               isDeleting={deletingNodeIds.has(node.id)}
               onContextMenu={handleNodeContextMenu}
             />
@@ -4832,6 +4843,16 @@ const App: React.FC = () => {
             }}
             isGenerating={activeJobCount > 0}
             locale={locale}
+          />
+        )}
+        {/* Full-Screen Pure Media Viewer (Instagram-style 2D feed) */}
+        {mediaViewerTargetId !== undefined && !isCurrentBoardLocked && (
+          <MediaViewerModal
+            isOpen
+            onClose={() => setMediaViewerTargetId(undefined)}
+            nodes={currentBoardNodes}
+            initialNodeId={mediaViewerTargetId}
+            isLocked={isCurrentBoardLocked}
           />
         )}
       </Suspense>

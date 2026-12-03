@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, Suspense } from 'react';
-import { Loader2, Copy, ClipboardCopy, Trash2, ExternalLink, HardDrive, Download, Sparkles, AlertCircle, X, RotateCw, Info, Film, Pencil } from 'lucide-react';
+import { Loader2, Copy, ClipboardCopy, Trash2, ExternalLink, HardDrive, Download, Sparkles, AlertCircle, X, RotateCw, Info, Film, Pencil, Maximize2 } from 'lucide-react';
 import type { CanvasNode, TextNode, ImageNode, VideoNode } from '../types';
 import { getImage } from '../services/dbService';
 import { getAssetBlobFromDrive } from '../services/googleDriveService';
@@ -26,6 +26,7 @@ interface NodeRendererProps {
   onCopyNode?: (node: CanvasNode) => void;
   onRetryNode?: (nodeId: string) => void;
   onShowInfo?: (node: CanvasNode) => void;
+  onOpenMediaViewer?: (node: CanvasNode) => void;
   isDeleting?: boolean;
   isMultiSelecting?: boolean;
   onContextMenu?: (e: React.MouseEvent, nodeId: string) => void;
@@ -50,6 +51,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
   onCopyNode,
   onRetryNode,
   onShowInfo,
+  onOpenMediaViewer,
   isDeleting = false,
   isMultiSelecting,
   onContextMenu,
@@ -908,6 +910,18 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
           }}
           onPointerDown={e => e.stopPropagation()}
         >
+          {isMedia && onOpenMediaViewer && !isLocked && (
+            <button
+              type="button"
+              onClick={() => onOpenMediaViewer(node)}
+              className="p-2 sm:p-1.5 text-gray-300 hover:text-indigo-300 hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
+              title="全螢幕純看圖"
+              aria-label="全螢幕純看圖"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-indigo-400" />
+            </button>
+          )}
+
           {node.type === 'text' && !isLocked && (
             <button
               onMouseDown={e => e.preventDefault()}
