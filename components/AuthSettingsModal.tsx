@@ -261,6 +261,10 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
       onAuthChange();
       onClose();
     } catch (err: any) {
+      if (err?.code === 'POPUP_BLOCKED' || err?.code === 'GIS_NOT_LOADED') {
+        initiateOAuthImplicit(clientId.trim() || undefined, user?.email);
+        return;
+      }
       setError(err.message || 'Google 登入失敗');
     } finally {
       setIsSigningIn(false);
@@ -307,7 +311,7 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
       if (clientId.trim()) {
         setCustomClientId(clientId);
       }
-      initiateOAuthImplicit(clientId.trim() || undefined);
+      initiateOAuthImplicit(clientId.trim() || undefined, user?.email);
     } catch (err: any) {
       setError(err.message || 'OAuth 發起失敗');
       setIsSigningIn(false);

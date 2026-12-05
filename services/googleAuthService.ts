@@ -11,6 +11,7 @@ const STORAGE_KEY_USER = 'ai_mix_board_guser';
 const STORAGE_KEY_CLIENT_ID = 'ai_mix_board_client_id';
 const STORAGE_KEY_PKCE_VERIFIER = 'ai_mix_board_pkce_verifier';
 const STORAGE_KEY_PKCE_STATE = 'ai_mix_board_pkce_state';
+const STORAGE_KEY_OAUTH_RETURN_SEARCH = 'ai_mix_board_oauth_return_search';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -158,25 +159,66 @@ function notifyListeners() {
   });
 }
 
+let gisLoadPromise: Promise<boolean> | null = null;
+
+/**
+ * Ensure Google Identity Services SDK (window.google.accounts.oauth2) is loaded.
+ * Dynamically injects a fresh script tag if the initial one failed (e.g. offline/PWA wake).
+ */
+export function ensureGISLoaded(timeoutMs = 4500): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve(false);
+  if (window.google?.accounts?.oauth2) return Promise.resolve(true);
+  if (gisLoadPromise) return gisLoadPromise;
+
+  gisLoadPromise = new Promise<boolean>(resolve => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(poll);
+      clearTimeout(timer);
+      if (!ok) gisLoadPromise = null;
+      resolve(ok);
+    };
+
+    const poll = setInterval(() => {
+      if (window.google?.accounts?.oauth2) finish(true);
+    }, 100);
+
+    const timer = setTimeout(() => finish(Boolean(window.google?.accounts?.oauth2)), timeoutMs);
+
+    // If no live GIS script is loading, inject a fresh one
+    const existing = document.querySelector<HTMLScriptElement>('script[src*="accounts.google.com/gsi/client"]');
+    if (!existing || existing.dataset.gisFailed === 'true') {
+      existing?.remove();
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = () => {
+        if (window.google?.accounts?.oauth2) finish(true);
+      };
+      script.onerror = () => {
+        script.dataset.gisFailed = 'true';
+        finish(false);
+      };
+      document.head.appendChild(script);
+    } else {
+      existing.addEventListener('error', () => {
+        existing.dataset.gisFailed = 'true';
+        finish(false);
+      }, { once: true });
+    }
+  });
+
+  return gisLoadPromise;
+}
+
 /**
  * Wait for Google Identity Services SDK (window.google.accounts.oauth2) to load
  */
 export function waitForGIS(timeoutMs = 5000): Promise<boolean> {
-  if (typeof window === 'undefined') return Promise.resolve(false);
-  if (window.google?.accounts?.oauth2) return Promise.resolve(true);
-
-  return new Promise(resolve => {
-    const start = Date.now();
-    const interval = setInterval(() => {
-      if (window.google?.accounts?.oauth2) {
-        clearInterval(interval);
-        resolve(true);
-      } else if (Date.now() - start > timeoutMs) {
-        clearInterval(interval);
-        resolve(false);
-      }
-    }, 100);
-  });
+  return ensureGISLoaded(timeoutMs);
 }
 
 /**
@@ -351,7 +393,7 @@ export async function initiateOAuthPKCE(customClientId?: string): Promise<void> 
  * 2. OAuth 2.0 Direct Implicit Redirect Flow (Static SPA fallback)
  * Redirects to Google and returns token in URL hash (#access_token=...)
  */
-export function initiateOAuthImplicit(customClientId?: string): void {
+export function initiateOAuthImplicit(customClientId?: string, hintEmail?: string): void {
   const clientId = customClientId || getCustomClientId();
   if (!clientId) {
     throw new Error('請先輸入 Google OAuth 2.0 Web Client ID 才能發起登入。');
@@ -359,6 +401,9 @@ export function initiateOAuthImplicit(customClientId?: string): void {
 
   const state = generateRandomString(32);
   sessionStorage.setItem(STORAGE_KEY_PKCE_STATE, state);
+  if (window.location.search) {
+    sessionStorage.setItem(STORAGE_KEY_OAUTH_RETURN_SEARCH, window.location.search);
+  }
 
   const redirectUri = window.location.origin + window.location.pathname;
 
@@ -368,7 +413,11 @@ export function initiateOAuthImplicit(customClientId?: string): void {
   authUrl.searchParams.set('response_type', 'token');
   authUrl.searchParams.set('scope', SCOPES);
   authUrl.searchParams.set('state', state);
-  authUrl.searchParams.set('prompt', 'consent');
+  if (hintEmail) {
+    authUrl.searchParams.set('login_hint', hintEmail);
+  } else {
+    authUrl.searchParams.set('prompt', 'select_account');
+  }
 
   window.location.href = authUrl.toString();
 }
@@ -388,8 +437,11 @@ export async function handleOAuthCallback(): Promise<{ success: boolean; profile
       const expiresIn = Number(hashParams.get('expires_in')) || 3600;
 
       if (accessToken) {
-        // Clean URL hash without reloading
-        window.history.replaceState({}, document.title, window.location.origin + window.location.pathname + window.location.search);
+        const savedSearch = sessionStorage.getItem(STORAGE_KEY_OAUTH_RETURN_SEARCH) || '';
+        sessionStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_SEARCH);
+        const restoredSearch = window.location.search || savedSearch;
+        // Clean URL hash without reloading and restore project/board query params
+        window.history.replaceState({}, document.title, window.location.origin + window.location.pathname + restoredSearch);
         const profile = await fetchGoogleProfile(accessToken, expiresIn, 'oauth');
         return { success: true, profile };
       }
@@ -496,7 +548,9 @@ export function signInWithGooglePopup(customClientId?: string, hintEmail?: strin
   }
 
   if (typeof window === 'undefined' || !window.google?.accounts?.oauth2) {
-    return Promise.reject(new Error('Google 登入元件尚未載入完成，請改用跳轉登入或稍候重試。'));
+    const gisErr = new Error('Google 登入元件尚未載入完成，正在改用跳轉登入。') as any;
+    gisErr.code = 'GIS_NOT_LOADED';
+    return Promise.reject(gisErr);
   }
 
   if (popupCooldownTimer) {

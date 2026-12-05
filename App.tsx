@@ -35,6 +35,7 @@ import {
   isAuthPopupInProgress,
   signInWithGooglePopup,
   initiateOAuthImplicit,
+  ensureGISLoaded,
 } from './services/googleAuthService';
 import {
   listProjects,
@@ -863,9 +864,9 @@ const App: React.FC = () => {
       setRetryProjectLoadTrigger(c => c + 1);
     } catch (err: any) {
       console.warn('Reconnect failed from canvas overlay:', err);
-      if (err?.code === 'POPUP_BLOCKED') {
-        // Automatically fall back to same-tab redirect when mobile/PWA blocks popups
-        initiateOAuthImplicit();
+      if (err?.code === 'POPUP_BLOCKED' || err?.code === 'GIS_NOT_LOADED') {
+        // Automatically fall back to same-tab OAuth redirect when GIS hasn't loaded or popups are blocked
+        initiateOAuthImplicit(undefined, user?.email);
         return;
       }
       setReconnectError(err?.message || '彈窗登入失敗，請改用跳轉登入');
@@ -877,10 +878,26 @@ const App: React.FC = () => {
   const handleRedirectReconnect = useCallback(() => {
     setReconnectError(null);
     try {
-      initiateOAuthImplicit();
+      initiateOAuthImplicit(undefined, user?.email);
     } catch (err: any) {
       setReconnectError(err?.message || '無法啟動跳轉登入');
     }
+  }, [user?.email]);
+
+  // Recover Google Identity Services script automatically if the page loaded offline / woke from sleep
+  useEffect(() => {
+    const retryGis = () => {
+      if (typeof window !== 'undefined' && !window.google?.accounts?.oauth2) {
+        void ensureGISLoaded();
+      }
+    };
+    retryGis();
+    window.addEventListener('online', retryGis);
+    document.addEventListener('visibilitychange', retryGis);
+    return () => {
+      window.removeEventListener('online', retryGis);
+      document.removeEventListener('visibilitychange', retryGis);
+    };
   }, []);
 
   // 4. Auto-save graph to Google Sheet (Debounced & Concurrency-Controlled)
