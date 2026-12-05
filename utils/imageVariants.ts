@@ -75,7 +75,9 @@ export function mergeSyncedImageAssets(current: CanvasNode[], before: CanvasNode
   const assets = expandImageVariantNodes(current).map(asset => {
     const old = original.get(asset.id), next = uploaded.get(asset.id);
     if (!old || !next || asset.content !== old.content || asset.status === 'generating') return asset;
-    if (next.content === old.content && next.status === old.status && next.errorMessage === old.errorMessage) return asset;
+    const oldDriveId = 'driveFileId' in old ? old.driveFileId : undefined;
+    const nextDriveId = 'driveFileId' in next ? next.driveFileId : undefined;
+    if (next.content === old.content && nextDriveId === oldDriveId && next.status === old.status && next.errorMessage === old.errorMessage) return asset;
     return { ...asset, content: next.content, status: next.status, errorMessage: next.errorMessage,
       ...('driveFileId' in next ? { driveFileId: next.driveFileId, driveViewLink: next.driveViewLink } : {}) };
   });

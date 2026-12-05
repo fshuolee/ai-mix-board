@@ -1002,19 +1002,26 @@ const App: React.FC = () => {
 
   // Background asset sync engine: uploads any locally-stored image nodes to Google Drive
   const runBackgroundAssetSync = useCallback(
-    async (token: string, project: ProjectMetadata, nodesToSync: CanvasNode[]) => {
+    async (
+      token: string,
+      project: ProjectMetadata,
+      nodesToSync: CanvasNode[],
+      options?: { forceVerifyDrive?: boolean }
+    ) => {
       const activeToken = (await getValidAccessToken()) || token;
       const folderId =
         project.folderId || (await getFileParentFolderId(activeToken, project.spreadsheetId));
-      if (!folderId) return;
+      if (!folderId) return { syncedCount: 0, failedCount: 0 };
 
       setIsSyncingAssets(true);
       try {
-        const { updatedNodes, syncedCount, resolvedAssetsFolderId } = await syncUnuploadedImageNodes(
+        const { updatedNodes, syncedCount, failedCount, resolvedAssetsFolderId } = await syncUnuploadedImageNodes(
           activeToken,
           folderId,
           project.assetsFolderId,
-          nodesToSync
+          nodesToSync,
+          undefined,
+          options
         );
 
         const hasChanges = JSON.stringify(updatedNodes) !== JSON.stringify(nodesToSync);
@@ -1025,11 +1032,30 @@ const App: React.FC = () => {
           // Update nodes state and trigger auto-save to Google Sheet
           updateNodesAndSave(current => mergeSyncedImageAssets(current, nodesToSync, updatedNodes));
           if (syncedCount > 0) {
-            showToast(`已成功將 ${syncedCount} 張畫布圖片同步上傳至 Google Drive 專案資料夾！`);
+            showToast(
+              failedCount > 0
+                ? `已將 ${syncedCount} 張圖片補傳至 Google Drive（另有 ${failedCount} 張無法讀取）`
+                : `已成功將 ${syncedCount} 張畫布圖片同步上傳至 Google Drive！`,
+              failedCount > 0 ? 'warning' : 'success'
+            );
+          } else if (options?.forceVerifyDrive && failedCount > 0) {
+            showToast(`發現 ${failedCount} 張圖片在雲端遺失且本機無快取，無法補傳`, 'warning');
           }
+        } else if (options?.forceVerifyDrive) {
+          showToast(
+            failedCount > 0
+              ? `檢查完成：有 ${failedCount} 張圖片無法從本機補傳至雲端`
+              : '已核對 Google Drive，目前所有圖片均已同步至雲端！',
+            failedCount > 0 ? 'warning' : 'success'
+          );
         }
+        return { syncedCount, failedCount };
       } catch (err) {
         console.warn('Background asset sync error:', err);
+        if (options?.forceVerifyDrive) {
+          showToast('同步至 Google Drive 失敗，請確認登入狀態後重試', 'warning');
+        }
+        return { syncedCount: 0, failedCount: 0 };
       } finally {
         setIsSyncingAssets(false);
       }
@@ -1041,25 +1067,12 @@ const App: React.FC = () => {
     const activeToken = (await getValidAccessToken()) || getAccessToken();
     const proj = currentProjectRef.current;
     if (!activeToken || !proj) {
-      showToast('請先登入 Google 帳號以同步圖片至雲端硬碟');
+      showToast('請先登入 Google 帳號以同步圖片至雲端硬碟', 'warning');
       return;
     }
     const nodes = allNodesRef.current;
-    const pendingCount = expandImageVariantNodes(nodes).filter(
-      n =>
-        (n.type === 'image' || n.type === 'video') &&
-        n.status !== 'generating' &&
-        n.status !== 'error' &&
-        (!n.driveFileId || !isDriveFileId(n.driveFileId))
-    ).length;
-
-    if (pendingCount === 0) {
-      showToast('目前所有媒體檔案均已同步儲存於 Google Drive！');
-      return;
-    }
-
-    showToast(`開始同步 ${pendingCount} 個媒體檔案至 Google Drive...`);
-    await runBackgroundAssetSync(activeToken, proj, nodes);
+    showToast('正在核對 Google Drive 並補傳尚未同步的圖片...');
+    await runBackgroundAssetSync(activeToken, proj, nodes, { forceVerifyDrive: true });
   }, [runBackgroundAssetSync, showToast]);
 
   // Reactive background asset sync: whenever project data is ready, auto-backup unuploaded images

@@ -41,7 +41,10 @@ export const calculateBlobHash = async (blob: Blob): Promise<string> => {
 
 export function isDriveFileId(id?: string | null): boolean {
   if (!id || typeof id !== 'string') return false;
-  if (id.startsWith('gen_') || id.startsWith('node_') || /^\d{10,18}/.test(id)) {
+  if (
+    /^(gen|node|img|vid|var|local|upload|copy|temp)_/i.test(id) ||
+    /^\d{10,18}/.test(id)
+  ) {
     return false;
   }
   // Standard nanoid generated in this app is 21 chars (e.g. VCDXFquWTHtUGd_8EEVCA).

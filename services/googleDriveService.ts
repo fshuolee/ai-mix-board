@@ -244,13 +244,20 @@ export async function uploadAssetToDrive(
   const existingFileId = await getFileIdByHash(blobHash);
   if (existingFileId && isDriveFileId(existingFileId)) {
     try {
-      // Verify the file actually still exists in Drive and hasn't been deleted
-      await driveFetch(`https://www.googleapis.com/drive/v3/files/${existingFileId}?fields=id`, token);
-      return {
-        fileId: existingFileId,
-        name: fileName,
-        webViewLink: `https://drive.google.com/file/d/${existingFileId}/view`,
-      };
+      // Verify the file actually still exists in Drive and hasn't been deleted or trashed
+      const existingRes = await driveFetch(
+        `https://www.googleapis.com/drive/v3/files/${existingFileId}?fields=id,trashed`,
+        token
+      );
+      const existingMeta = await existingRes.json();
+      if (existingMeta?.id && !existingMeta?.trashed) {
+        return {
+          fileId: existingFileId,
+          name: fileName,
+          webViewLink: `https://drive.google.com/file/d/${existingFileId}/view`,
+        };
+      }
+      console.warn(`Hash match found for ${existingFileId}, but file is trashed in Drive. Proceeding to re-upload.`);
     } catch (err: any) {
       if (err.status === 404 || (err.message && err.message.toLowerCase().includes('not found'))) {
         console.warn(`Hash match found for ${existingFileId}, but file is missing from Drive. Proceeding to re-upload.`);
@@ -472,12 +479,64 @@ function getDriveSyncFailureMessage(error: any): string {
   return message || 'Google Drive 同步失敗，請確認 Google Drive 權限與可用空間。';
 }
 
+async function listActiveDriveFileIdsInFolder(token: string, folderId: string): Promise<Set<string>> {
+  const ids = new Set<string>();
+  let pageToken: string | undefined;
+  do {
+    const query = `'${folderId}' in parents and trashed = false`;
+    const url =
+      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}` +
+      `&fields=nextPageToken,files(id)&pageSize=1000&spaces=drive` +
+      (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+    const res = await driveFetch(url, token);
+    const data = await res.json();
+    for (const f of data.files || []) {
+      if (f?.id) ids.add(f.id);
+    }
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+  return ids;
+}
+
+async function isDriveFileAccessible(token: string, fileId: string): Promise<boolean> {
+  try {
+    const res = await driveFetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,trashed`,
+      token
+    );
+    const data = await res.json();
+    return Boolean(data?.id && !data?.trashed);
+  } catch {
+    return false;
+  }
+}
+
+async function dataUrlToBlob(dataUrl: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(dataUrl);
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
 /** Sync every retained variant, including versions that are not currently shown on the board. */
 export async function syncUnuploadedImageNodes(
-  token: string, projectFolderId: string, assetsFolderId: string | undefined, nodes: CanvasNode[],
-  onProgress?: (synced: number, total: number) => void
-): Promise<{ updatedNodes: CanvasNode[]; syncedCount: number; resolvedAssetsFolderId: string }> {
-  const result = await syncUnuploadedMediaNodes(token, projectFolderId, assetsFolderId, expandImageVariantNodes(nodes), onProgress);
+  token: string,
+  projectFolderId: string,
+  assetsFolderId: string | undefined,
+  nodes: CanvasNode[],
+  onProgress?: (synced: number, total: number) => void,
+  options?: { forceVerifyDrive?: boolean }
+): Promise<{ updatedNodes: CanvasNode[]; syncedCount: number; failedCount: number; resolvedAssetsFolderId: string }> {
+  const result = await syncUnuploadedMediaNodes(
+    token,
+    projectFolderId,
+    assetsFolderId,
+    expandImageVariantNodes(nodes),
+    onProgress,
+    options
+  );
   return { ...result, updatedNodes: restoreImageVariantNodes(nodes, result.updatedNodes) };
 }
 
@@ -486,35 +545,97 @@ async function syncUnuploadedMediaNodes(
   projectFolderId: string,
   assetsFolderId: string | undefined,
   nodes: CanvasNode[],
-  onProgress?: (synced: number, total: number) => void
-): Promise<{ updatedNodes: CanvasNode[]; syncedCount: number; resolvedAssetsFolderId: string }> {
-  // 1. Identify media nodes (image or video) that need Drive upload
-  const pendingNodes = nodes.filter(
-    n =>
-      (n.type === 'image' || n.type === 'video') &&
-      n.status !== 'generating' &&
-      n.status !== 'error' &&
-      (!n.driveFileId || !isDriveFileId(n.driveFileId))
-  ) as (ImageNode | VideoNode)[];
-
+  onProgress?: (synced: number, total: number) => void,
+  options?: { forceVerifyDrive?: boolean }
+): Promise<{ updatedNodes: CanvasNode[]; syncedCount: number; failedCount: number; resolvedAssetsFolderId: string }> {
+  const forceVerify = Boolean(options?.forceVerifyDrive);
   const resolvedAssetsFolderId = assetsFolderId || (await ensureAssetsFolder(token, projectFolderId));
 
+  // When manually triggered (forceVerify), check which Drive file IDs actually exist & are not trashed
+  let knownLiveDriveIds: Set<string> | null = null;
+  const externalDriveCheckCache = new Map<string, boolean>();
+  if (forceVerify) {
+    knownLiveDriveIds = new Set<string>();
+    const [assetIds, rootIds] = await Promise.all([
+      listActiveDriveFileIdsInFolder(token, resolvedAssetsFolderId).catch(() => new Set<string>()),
+      listActiveDriveFileIdsInFolder(token, projectFolderId).catch(() => new Set<string>()),
+    ]);
+    assetIds.forEach(id => knownLiveDriveIds!.add(id));
+    rootIds.forEach(id => knownLiveDriveIds!.add(id));
+  }
+
+  // 1. Identify media nodes (image or video) that need Drive upload or repair
+  const pendingNodes: (ImageNode | VideoNode)[] = [];
+  for (const n of nodes) {
+    if (n.type !== 'image' && n.type !== 'video') continue;
+    if (n.status === 'generating') continue;
+
+    // In background auto-sync, skip errored nodes to avoid infinite retry loops;
+    // in manual sync (forceVerify), retry errored nodes if we can locate a local blob!
+    if (n.status === 'error' && !forceVerify) continue;
+
+    const hasValidId = Boolean(n.driveFileId && isDriveFileId(n.driveFileId));
+    if (!hasValidId) {
+      pendingNodes.push(n);
+      continue;
+    }
+
+    if (forceVerify && knownLiveDriveIds && n.driveFileId) {
+      if (knownLiveDriveIds.has(n.driveFileId)) {
+        continue;
+      }
+      // File isn't in project folders — verify if it exists & isn't trashed elsewhere in Drive
+      let accessible = externalDriveCheckCache.get(n.driveFileId);
+      if (accessible === undefined) {
+        accessible = await isDriveFileAccessible(token, n.driveFileId);
+        externalDriveCheckCache.set(n.driveFileId, accessible);
+      }
+      if (!accessible) {
+        console.warn(`[Drive Sync] Node ${n.id} references missing/trashed Drive file ${n.driveFileId}; queuing re-upload from local cache.`);
+        pendingNodes.push(n);
+      }
+    }
+  }
+
   if (pendingNodes.length === 0) {
-    return { updatedNodes: nodes, syncedCount: 0, resolvedAssetsFolderId };
+    return { updatedNodes: nodes, syncedCount: 0, failedCount: 0, resolvedAssetsFolderId };
   }
 
   const replacements = new Map<string, { driveFileId?: string; driveViewLink?: string; status?: 'error'; errorMessage?: string }>();
   let synced = 0;
+  let failed = 0;
 
   for (const mediaNode of pendingNodes) {
     try {
-      const localKey = mediaNode.driveFileId || mediaNode.content || mediaNode.id;
-      let blob = await getImage(localKey);
-      if (!blob && mediaNode.content && !mediaNode.content.startsWith('http')) {
-        blob = await getImage(mediaNode.content);
+      const candidateKeys = Array.from(
+        new Set(
+          [mediaNode.driveFileId, mediaNode.content, mediaNode.id].filter(
+            (k): k is string => Boolean(k && !k.startsWith('http://') && !k.startsWith('https://') && !k.startsWith('data:'))
+          )
+        )
+      );
+
+      let blob: Blob | null = null;
+      for (const key of candidateKeys) {
+        blob = await getImage(key);
+        if (blob) break;
       }
-      if (!blob && mediaNode.id) {
-        blob = await getImage(mediaNode.id);
+
+      // Support data: URLs directly
+      if (!blob && mediaNode.content?.startsWith('data:')) {
+        blob = await dataUrlToBlob(mediaNode.content);
+      }
+
+      // In manual sync (forceVerify), also try downloading external http(s) URLs (e.g. Atlas Cloud)
+      if (
+        !blob &&
+        forceVerify &&
+        mediaNode.content &&
+        (mediaNode.content.startsWith('http://') || mediaNode.content.startsWith('https://')) &&
+        !mediaNode.content.includes('drive.google.com/file/')
+      ) {
+        const { fetchImageBlob } = await import('./atlasCloudService');
+        blob = await fetchImageBlob(mediaNode.content).catch(() => null);
       }
 
       if (!blob) {
@@ -522,12 +643,15 @@ async function syncUnuploadedMediaNodes(
           (mediaNode.content && (mediaNode.content.startsWith('http://') || mediaNode.content.startsWith('https://'))) ||
           (mediaNode.driveViewLink && (mediaNode.driveViewLink.startsWith('http://') || mediaNode.driveViewLink.startsWith('https://')));
 
-        if (isExternalUrl) {
+        if (isExternalUrl && !forceVerify) {
           continue;
         }
 
+        failed++;
         console.warn(`[Drive Sync] Blob not found locally for node ${mediaNode.id}. Marking as error to prevent infinite sync loop.`);
-        replacements.set(mediaNode.id, { status: 'error' });
+        if (!forceVerify || !mediaNode.driveFileId) {
+          replacements.set(mediaNode.id, { status: 'error' });
+        }
         continue;
       }
 
@@ -540,15 +664,18 @@ async function syncUnuploadedMediaNodes(
         driveViewLink: uploaded.webViewLink,
       });
 
-      // Cache under both the original ID and the new Drive file ID to guarantee permanent availability
+      // Cache under the new Drive file ID AND all original local keys to guarantee permanent availability
       await storeImage(uploaded.fileId, blob, undefined, true);
-      await storeImage(localKey, blob, undefined, true);
+      for (const key of candidateKeys) {
+        await storeImage(key, blob, undefined, true);
+      }
 
       synced++;
       if (onProgress) {
         onProgress(synced, pendingNodes.length);
       }
     } catch (uploadErr) {
+      failed++;
       const message = getDriveSyncFailureMessage(uploadErr);
       console.warn(`[Drive Sync] Failed to sync node ${mediaNode.id} to Drive:`, uploadErr);
       replacements.set(mediaNode.id, {
@@ -559,7 +686,7 @@ async function syncUnuploadedMediaNodes(
   }
 
   if (replacements.size === 0) {
-    return { updatedNodes: nodes, syncedCount: 0, resolvedAssetsFolderId };
+    return { updatedNodes: nodes, syncedCount: 0, failedCount: failed, resolvedAssetsFolderId };
   }
 
   const updatedNodes = nodes.map(n => {
@@ -586,7 +713,7 @@ async function syncUnuploadedMediaNodes(
     return n;
   });
 
-  return { updatedNodes, syncedCount: synced, resolvedAssetsFolderId };
+  return { updatedNodes, syncedCount: synced, failedCount: failed, resolvedAssetsFolderId };
 }
 
 /**
