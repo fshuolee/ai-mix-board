@@ -249,6 +249,15 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     }
   }, [isEditing]);
 
+  useEffect(() => {
+    const cancelTouchInteractions = () => {
+      clearLongPressTimer();
+      pointerDownPosRef.current = null;
+    };
+    window.addEventListener('aimixboard:multitouch-start', cancelTouchInteractions);
+    return () => window.removeEventListener('aimixboard:multitouch-start', cancelTouchInteractions);
+  }, []);
+
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isSpacePressed || isEditing) return;
     if (e.button !== 0) return; // Ignore right click or middle click
@@ -352,14 +361,22 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     e.stopPropagation();
     onSelect(node.id, e.shiftKey);
 
+    const activePointerId = e.pointerId;
+    const isTouchResize = e.pointerType === 'touch';
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const startWidth = node.width;
     const startHeight = node.height;
     const startNodeX = node.x;
     const startNodeY = node.y;
+    let didResize = false;
 
     const doResize = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== activePointerId) return;
+      if (isTouchResize && !didResize && Math.hypot(moveEvent.clientX - startClientX, moveEvent.clientY - startClientY) < 8) {
+        return;
+      }
+      didResize = true;
       const dx = (moveEvent.clientX - startClientX) / zoom;
       const dy = (moveEvent.clientY - startClientY) / zoom;
 
@@ -392,13 +409,34 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
       });
     };
 
-    const stopResize = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', doResize);
       window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
+      window.removeEventListener('aimixboard:multitouch-start', abortResize);
+    };
+
+    const abortResize = () => {
+      cleanup();
+      if (didResize) {
+        onNodeUpdate(node.id, {
+          x: startNodeX,
+          y: startNodeY,
+          width: startWidth,
+          height: startHeight,
+        });
+      }
+    };
+
+    const stopResize = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== activePointerId) return;
+      cleanup();
     };
 
     window.addEventListener('pointermove', doResize);
     window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
+    window.addEventListener('aimixboard:multitouch-start', abortResize);
   };
 
   const outlineWidth = Math.max(1.5, Math.min(5, 2 / zoom));

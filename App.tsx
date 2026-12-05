@@ -439,6 +439,7 @@ const App: React.FC = () => {
     originY?: number;
     moved?: boolean;
     isTouchPan?: boolean;
+    isTouch?: boolean;
     curX?: number;
     curY?: number;
     isShift?: boolean;
@@ -1691,28 +1692,63 @@ const App: React.FC = () => {
   const pointerPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const wheelSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  const cancelActiveNodeDrag = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    const drag = dragInfoRef.current;
+    if (drag?.type === 'drag_node' && drag.nodes) {
+      // Snap any DOM-mutated node transforms cleanly back to their pre-pinch positions
+      drag.nodes.forEach((startPos, id) => {
+        const el = document.querySelector(`[data-node-id="${id}"]`) as HTMLElement | null;
+        if (el) {
+          el.style.transform = `translate3d(${startPos.x}px, ${startPos.y}px, 0)`;
+        }
+      });
+    }
+    dragInfoRef.current = null;
+    setMarqueeBox(null);
+  }, []);
+
+  const handleCanvasPointerDownCapture = useCallback(
+    (e: React.PointerEvent) => {
+      if (isProjectBusyRef.current) return;
+      if ((e.target as HTMLElement)?.closest?.('[data-canvas-overlay]')) return;
+      if (e.pointerType !== 'touch') return;
+
+      activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchPointersRef.current.size >= 2) {
+        clearCanvasLongPress();
+        cancelActiveNodeDrag();
+        window.dispatchEvent(new CustomEvent('aimixboard:multitouch-start'));
+        if (activeTouchPointersRef.current.size === 2) {
+          const pts = Array.from(activeTouchPointersRef.current.values());
+          pinchStateRef.current = {
+            dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
+            midX: (pts[0].x + pts[1].x) / 2,
+            midY: (pts[0].y + pts[1].y) / 2,
+          };
+        }
+        setIsPanning(true);
+        // Stop Finger 2+ in capture phase so it never triggers node select/drag/resize/buttons
+        e.stopPropagation();
+      }
+    },
+    [clearCanvasLongPress, cancelActiveNodeDrag]
+  );
+
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     if (isProjectBusyRef.current) return;
     if ((e.target as HTMLElement)?.closest?.('[data-canvas-overlay]')) return;
 
-    // Multi-touch tracking for pinch-to-zoom & 2-finger pan on mobile/tablet
+    // Multi-touch is already intercepted in capture phase; guard here as well
     if (e.pointerType === 'touch') {
       activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (activeTouchPointersRef.current.size === 2) {
+      if (activeTouchPointersRef.current.size >= 2 || pinchStateRef.current) {
         clearCanvasLongPress();
-        const pts = Array.from(activeTouchPointersRef.current.values());
-        pinchStateRef.current = {
-          dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
-          midX: (pts[0].x + pts[1].x) / 2,
-          midY: (pts[0].y + pts[1].y) / 2,
-        };
-        dragInfoRef.current = null;
-        setMarqueeBox(null);
+        cancelActiveNodeDrag();
         setIsPanning(true);
-        return;
-      }
-      if (activeTouchPointersRef.current.size > 2) {
-        clearCanvasLongPress();
         return;
       }
     }
@@ -1807,15 +1843,8 @@ const App: React.FC = () => {
   const handleNodeDragStart = useCallback((e: React.PointerEvent, nodeId: string) => {
     if (e.pointerType === 'touch') {
       activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (activeTouchPointersRef.current.size >= 2) {
-        const pts = Array.from(activeTouchPointersRef.current.values());
-        pinchStateRef.current = {
-          dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y),
-          midX: (pts[0].x + pts[1].x) / 2,
-          midY: (pts[0].y + pts[1].y) / 2,
-        };
-        dragInfoRef.current = null;
-        setMarqueeBox(null);
+      if (activeTouchPointersRef.current.size >= 2 || pinchStateRef.current) {
+        cancelActiveNodeDrag();
         setIsPanning(true);
         return;
       }
@@ -1851,9 +1880,11 @@ const App: React.FC = () => {
       type: 'drag_node',
       startX: e.clientX,
       startY: e.clientY,
+      moved: false,
+      isTouch: e.pointerType === 'touch',
       nodes: nodesMap,
     };
-  }, []);
+  }, [cancelActiveNodeDrag]);
 
   const processPointerMove = useCallback(() => {
     rafIdRef.current = null;
@@ -1934,6 +1965,14 @@ const App: React.FC = () => {
         selectedNodeIdsRef.current = nextSelection;
       }
     } else if (drag.type === 'drag_node' && drag.nodes) {
+      if (pinchStateRef.current || activeTouchPointersRef.current.size >= 2) {
+        return;
+      }
+      // Require a 10px touch dead-zone before moving a node so 2-finger pinch jitter never drags nodes
+      if (drag.isTouch && !drag.moved) {
+        if (Math.hypot(dx, dy) < 10) return;
+        drag.moved = true;
+      }
       const curView = viewRef.current;
       const posMap = new Map<string, { x: number; y: number }>();
       drag.nodes.forEach((startPos, id) => {
@@ -4356,6 +4395,7 @@ const App: React.FC = () => {
             : ''
         }`}
         ref={canvasRef}
+        onPointerDownCapture={handleCanvasPointerDownCapture}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
