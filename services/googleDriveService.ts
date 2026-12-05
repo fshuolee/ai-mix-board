@@ -768,6 +768,22 @@ export async function deleteProject(token: string, folderId: string): Promise<vo
   });
 }
 
+/**
+ * Lightweight Drive metadata check to detect when another device updated the project Sheet.
+ */
+export async function getFileModifiedTime(token: string, fileId: string): Promise<string | null> {
+  try {
+    const res = await driveFetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=modifiedTime`,
+      token
+    );
+    const data = await res.json();
+    return typeof data?.modifiedTime === 'string' ? data.modifiedTime : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface DriveAssetRecord {
   id: string;
   name: string;

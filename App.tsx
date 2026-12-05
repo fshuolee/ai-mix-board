@@ -47,6 +47,7 @@ import {
   getFileParentFolderId,
   syncUnuploadedImageNodes,
   healProjectImageNodes,
+  getFileModifiedTime,
 } from './services/googleDriveService';
 import { fetchImageBlob } from './services/atlasCloudService';
 import {
@@ -736,6 +737,7 @@ const App: React.FC = () => {
     let isMounted = true;
     isInitialLoadRef.current = true;
     loadedProjectIdRef.current = null;
+    lastKnownSheetModifiedTimeRef.current = null;
     setIsLoadingProjectData(true);
     setProjectDataError(null);
     setSyncStatus('loading');
@@ -800,6 +802,13 @@ const App: React.FC = () => {
         setLastSavedAt(new Date());
         loadedProjectIdRef.current = currentProject.id;
         setIsLoadingProjectData(false);
+
+        // Record the Sheet's Drive modifiedTime so we can detect updates from other devices
+        void getFileModifiedTime(token, currentProject.spreadsheetId).then(modTime => {
+          if (isMounted && modTime && currentProjectRef.current?.id === currentProject.id) {
+            lastKnownSheetModifiedTimeRef.current = modTime;
+          }
+        });
 
         setTimeout(() => {
           if (isMounted) {
@@ -875,6 +884,8 @@ const App: React.FC = () => {
 
   // 4. Auto-save graph to Google Sheet (Debounced & Concurrency-Controlled)
   const isSavingSheetRef = useRef(false);
+  const lastKnownSheetModifiedTimeRef = useRef<string | null>(null);
+  const isRefreshingRemoteGraphRef = useRef(false);
   const pendingSaveRef = useRef<{
     nodes: CanvasNode[];
     boards: BoardMetadata[];
@@ -955,6 +966,11 @@ const App: React.FC = () => {
           );
           setSyncStatus('saved');
           setLastSavedAt(new Date());
+          void getFileModifiedTime(currentToken, proj.spreadsheetId!).then(modTime => {
+            if (modTime && currentProjectRef.current?.id === proj.id) {
+              lastKnownSheetModifiedTimeRef.current = modTime;
+            }
+          });
         } catch (err) {
           console.error('Failed to auto-save to Google Sheet:', err);
           setSyncStatus('error');
@@ -1040,18 +1056,18 @@ const App: React.FC = () => {
           if (syncedCount > 0) {
             showToast(
               failedCount > 0
-                ? `已將 ${syncedCount} 張圖片補傳至 Google Drive（另有 ${failedCount} 張無法讀取）`
-                : `已成功將 ${syncedCount} 張畫布圖片同步上傳至 Google Drive！`,
+                ? `已補傳 ${syncedCount} 張圖片（${failedCount} 張無法讀取）`
+                : `已補傳 ${syncedCount} 張圖片至雲端`,
               failedCount > 0 ? 'warning' : 'success'
             );
           } else if (options?.forceVerifyDrive && failedCount > 0) {
-            showToast(`發現 ${failedCount} 張圖片在雲端遺失且本機無快取，無法補傳`, 'warning');
+            showToast(`有 ${failedCount} 張雲端缺檔且無本機快取`, 'warning');
           }
         } else if (options?.forceVerifyDrive) {
           showToast(
             failedCount > 0
-              ? `檢查完成：有 ${failedCount} 張圖片無法從本機補傳至雲端`
-              : '已核對 Google Drive，目前所有圖片均已同步至雲端！',
+              ? `有 ${failedCount} 張圖片無法從本機補傳`
+              : '已核對完成，所有圖片皆在雲端',
             failedCount > 0 ? 'warning' : 'success'
           );
         }
@@ -1077,7 +1093,7 @@ const App: React.FC = () => {
       return;
     }
     const nodes = allNodesRef.current;
-    showToast('正在核對 Google Drive 並補傳尚未同步的圖片...');
+    showToast('正在核對並補傳雲端圖片...');
     await runBackgroundAssetSync(activeToken, proj, nodes, { forceVerifyDrive: true });
   }, [runBackgroundAssetSync, showToast]);
 
@@ -1151,6 +1167,109 @@ const App: React.FC = () => {
       window.removeEventListener('focus', onVisibilityOrFocus);
     };
   }, []);
+
+  // Remote Google Sheet sync: detect when another device updated this project and reload cleanly
+  const refreshProjectFromRemoteIfNewer = useCallback(
+    async (tokenOverride?: string, options?: { silent?: boolean }): Promise<CanvasNode[] | null> => {
+      const proj = currentProjectRef.current;
+      if (!proj?.spreadsheetId) return null;
+      if (
+        isInitialLoadRef.current ||
+        isSavingSheetRef.current ||
+        saveTimerRef.current ||
+        pendingSaveRef.current ||
+        isRefreshingRemoteGraphRef.current
+      ) {
+        return null;
+      }
+      if (
+        allNodesRef.current.some(
+          n => n.status === 'generating' || (n.type === 'image' && n.variantStatus === 'generating')
+        )
+      ) {
+        return null;
+      }
+
+      const activeToken = tokenOverride || (await getValidAccessToken()) || getAccessToken();
+      if (!activeToken) return null;
+
+      const remoteModTime = await getFileModifiedTime(activeToken, proj.spreadsheetId);
+      if (!remoteModTime) return null;
+
+      if (!lastKnownSheetModifiedTimeRef.current) {
+        lastKnownSheetModifiedTimeRef.current = remoteModTime;
+        return null;
+      }
+
+      if (remoteModTime <= lastKnownSheetModifiedTimeRef.current) {
+        return null;
+      }
+
+      isRefreshingRemoteGraphRef.current = true;
+      try {
+        const loadedData = await loadGraphFromSheet(activeToken, proj.spreadsheetId);
+        // Re-check guards before mutating local state so we never clobber concurrent local edits
+        if (
+          currentProjectRef.current?.id !== proj.id ||
+          isSavingSheetRef.current ||
+          saveTimerRef.current ||
+          pendingSaveRef.current
+        ) {
+          return null;
+        }
+
+        const loadedBoards =
+          loadedData.boards.length > 0
+            ? loadedData.boards
+            : [{ id: DEFAULT_BOARD_ID, name: 'MAIN', createdAt: new Date().toISOString() }];
+
+        setBoards(loadedBoards);
+        boardsRef.current = loadedBoards;
+        if (!loadedBoards.some(b => b.id === currentBoardIdRef.current)) {
+          setActiveBoardId(loadedBoards[0].id);
+        }
+        setAllNodes(loadedData.nodes);
+        allNodesRef.current = loadedData.nodes;
+        lastKnownSheetModifiedTimeRef.current = remoteModTime;
+        setLastSavedAt(new Date());
+        setSyncStatus('saved');
+        // Clear any stale rescue banner counts produced against the older node list
+        setRescuableAssets([]);
+        if (!options?.silent) {
+          showToast('已同步其他裝置的最新更新', 'info');
+        }
+        return loadedData.nodes;
+      } catch (err) {
+        console.warn('Failed to refresh remote project graph:', err);
+        return null;
+      } finally {
+        isRefreshingRemoteGraphRef.current = false;
+      }
+    },
+    [showToast]
+  );
+
+  // When returning to an already-open tab on another device, pull newer cloud Sheet changes automatically
+  useEffect(() => {
+    let lastCheckedAt = 0;
+    const CHECK_COOLDOWN_MS = 30_000;
+
+    const handleResumeCheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastCheckedAt < CHECK_COOLDOWN_MS) return;
+      lastCheckedAt = now;
+      if (isLoadingProjectData || isSyncingAssets) return;
+      void refreshProjectFromRemoteIfNewer();
+    };
+
+    document.addEventListener('visibilitychange', handleResumeCheck);
+    window.addEventListener('focus', handleResumeCheck);
+    return () => {
+      document.removeEventListener('visibilitychange', handleResumeCheck);
+      window.removeEventListener('focus', handleResumeCheck);
+    };
+  }, [isLoadingProjectData, isSyncingAssets, refreshProjectFromRemoteIfNewer]);
 
   const updateNode = useCallback(
     (id: string, updates: Partial<CanvasNode>) => {
@@ -4023,8 +4142,13 @@ const App: React.FC = () => {
       setIsScanningRescue(true);
 
       try {
+        // Before flagging unplaced Drive files, ensure our in-memory nodes aren't stale from another device's update
+        const refreshedNodes = await refreshProjectFromRemoteIfNewer(activeToken || undefined, { silent: true });
+        if (!isCurrent()) return;
+        const nodesForScan = refreshedNodes || allNodesRef.current;
+
         const discovered = await scanForLostAssets(
-          allNodesRef.current,
+          nodesForScan,
           activeToken,
           proj?.folderId,
           proj?.spreadsheetId,
@@ -4048,7 +4172,7 @@ const App: React.FC = () => {
         setIsScanningRescue(false);
       }
     },
-    [showToast, captureRescueSession]
+    [showToast, captureRescueSession, refreshProjectFromRemoteIfNewer]
   );
 
   // Restore selected rescued assets onto canvas
