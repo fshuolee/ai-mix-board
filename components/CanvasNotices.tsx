@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardCheck, Loader2, ShieldCheck, X } from 'lucide-react';
+import { ClipboardCheck, Loader2, RefreshCw, ShieldCheck, X } from 'lucide-react';
 
 const TOAST_TONE_CLASSES = {
   info: 'border-blue-500/40 text-blue-200',
@@ -15,6 +15,8 @@ interface CanvasNoticesProps {
   toast: { message: string; tone: ToastTone } | null;
   rescueCount: number;
   isBoardEmpty: boolean;
+  hasAppUpdate?: boolean;
+  onApplyAppUpdate?: () => void;
   onDismissError: () => void;
   onRescue: () => void;
   onDismissRescue: () => void;
@@ -23,6 +25,7 @@ interface CanvasNoticesProps {
 /** Render inside CanvasOverlayStack to share flow and wrapping with the model selector. */
 const CanvasNotices: React.FC<CanvasNoticesProps> = ({
   isLocked = false, deletingCount, error, toast, rescueCount, isBoardEmpty,
+  hasAppUpdate = false, onApplyAppUpdate,
   onDismissError, onRescue, onDismissRescue,
 }) => isLocked ? null : (
   <>
@@ -62,6 +65,24 @@ const CanvasNotices: React.FC<CanvasNoticesProps> = ({
       >
         <ClipboardCheck className="w-4 h-4 shrink-0" />
         <span className="min-w-0 [overflow-wrap:anywhere]">{toast.message}</span>
+      </div>
+    )}
+
+    {/* New App Version Available Pill */}
+    {hasAppUpdate && onApplyAppUpdate && (
+      <div
+        className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 bg-gray-900/95 backdrop-blur-xl border border-blue-500/50 text-blue-200 text-xs font-medium rounded-full shadow-2xl"
+        onPointerDown={e => e.stopPropagation()}
+      >
+        <RefreshCw className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+        <span className="text-white font-medium whitespace-nowrap">有新版本可用</span>
+        <button
+          type="button"
+          onClick={onApplyAppUpdate}
+          className="px-2.5 py-1 bg-blue-500 hover:bg-blue-400 text-white font-semibold text-xs rounded-full transition-colors cursor-pointer whitespace-nowrap"
+        >
+          立即更新
+        </button>
       </div>
     )}
 

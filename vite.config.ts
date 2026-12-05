@@ -9,6 +9,7 @@ const execPromise = promisify(exec);
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
+  const appBuildId = (process.env.GITHUB_SHA || env.GITHUB_SHA || '').slice(0, 12) || String(Date.now());
 
   return {
     base: './',
@@ -19,6 +20,16 @@ export default defineConfig(({ mode }) => {
     plugins: [
       tailwindcss(),
       react(),
+      {
+        name: 'emit-version-json',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: JSON.stringify({ buildId: appBuildId, builtAt: new Date().toISOString() }),
+          });
+        },
+      },
       {
         name: 'gcloud-token-helper',
         configureServer(server) {
@@ -120,6 +131,7 @@ export default defineConfig(({ mode }) => {
       },
     ],
     define: {
+      '__APP_BUILD_ID__': JSON.stringify(appBuildId),
       'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY || env.API_KEY || ''),
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY || env.API_KEY || ''),
       'process.env.ATLAS_CLOUD_API_KEY': JSON.stringify(env.ATLAS_CLOUD_API_KEY || ''),

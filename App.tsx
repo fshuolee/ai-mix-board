@@ -92,6 +92,12 @@ import {
 import UnifiedSubToolbar from './components/UnifiedSubToolbar';
 import { Minimap } from './components/Minimap';
 import { filterVisibleCanvasNodes } from './utils/viewportCulling';
+import {
+  checkForAppUpdate,
+  hasAttemptedAutoReload,
+  performManualAppUpdate,
+  performSafeAutoReload,
+} from './services/versionCheckService';
 
 const ModelSelectorModal = React.lazy(() => import('./components/ModelSelectorModal'));
 const ProjectModal = React.lazy(() => import('./components/ProjectModal'));
@@ -1088,6 +1094,63 @@ const App: React.FC = () => {
       return () => clearTimeout(timer);
     }
   }, [currentProject?.id, isLoadingProjectData, unuploadedAssetCount, isSyncingAssets, runBackgroundAssetSync]);
+
+  // Automatic deployment update detection: silently reloads idle tabs when a new version is live,
+  // or shows a non-intrusive update pill if the user is actively working.
+  const [pendingAppUpdateBuildId, setPendingAppUpdateBuildId] = useState<string | null>(null);
+  const isBusyForAutoReloadRef = useRef(false);
+  isBusyForAutoReloadRef.current = Boolean(
+    isSyncingAssets ||
+      isLoadingProjectData ||
+      isSavingSheetRef.current ||
+      saveTimerRef.current ||
+      isAnySharedModalOpen() ||
+      allNodes.some(n => n.status === 'generating' || (n.type === 'image' && n.variantStatus === 'generating'))
+  );
+
+  useEffect(() => {
+    let lastCheckedAt = 0;
+    const CHECK_COOLDOWN_MS = 60_000;
+    const POLL_INTERVAL_MS = 3 * 60_000;
+
+    const runCheck = async (force = false) => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (!force && now - lastCheckedAt < CHECK_COOLDOWN_MS) return;
+      lastCheckedAt = now;
+
+      const remoteBuildId = await checkForAppUpdate();
+      if (!remoteBuildId) return;
+
+      const busy = Boolean(
+        isBusyForAutoReloadRef.current || isSavingSheetRef.current || saveTimerRef.current
+      );
+      if (!busy && !hasAttemptedAutoReload(remoteBuildId)) {
+        const reloaded = await performSafeAutoReload(remoteBuildId);
+        if (reloaded) return;
+      }
+      setPendingAppUpdateBuildId(remoteBuildId);
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void runCheck(false);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void runCheck(true);
+    }, POLL_INTERVAL_MS);
+
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+    };
+  }, []);
 
   const updateNode = useCallback(
     (id: string, updates: Partial<CanvasNode>) => {
@@ -4491,6 +4554,8 @@ const App: React.FC = () => {
           toast={toast}
           rescueCount={!isRescueLocked && !isProjectBusy && !isRescueModalOpen && !isRescueBannerDismissed ? rescuableAssets.length : 0}
           isBoardEmpty={currentBoardNodes.length === 0}
+          hasAppUpdate={Boolean(pendingAppUpdateBuildId)}
+          onApplyAppUpdate={() => { void performManualAppUpdate(); }}
           onDismissError={() => setError(null)}
           onRescue={() => { if (!isRescueLockedRef.current) setIsRescueModalOpen(true); }}
           onDismissRescue={() => setIsRescueBannerDismissed(true)}
