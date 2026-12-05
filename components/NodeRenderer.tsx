@@ -407,6 +407,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     width: `${node.width}px`,
     height: `${node.height}px`,
     transform: `translate3d(${node.x}px, ${node.y}px, 0)`,
+    zIndex: isSelected ? (isMultiSelecting ? 50 : 100) : undefined,
     willChange: isSelected ? 'transform' : 'auto',
     contain: 'layout style',
     outline: isCut
@@ -425,7 +426,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
   return (
     <div
       ref={nodeRef}
-      className={`node-renderer absolute rounded-xl shadow-xl group select-none transition-shadow hover:shadow-2xl ${
+      className={`node-renderer absolute z-[1] hover:z-[20] rounded-xl shadow-xl group select-none transition-shadow hover:shadow-2xl ${
         isCut
           ? 'opacity-40 border-2 border-dashed border-blue-400'
           : node.status === 'generating'
