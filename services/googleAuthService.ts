@@ -8,10 +8,77 @@ declare global {
 
 const STORAGE_KEY_TOKEN = 'ai_mix_board_gtoken';
 const STORAGE_KEY_USER = 'ai_mix_board_guser';
+const STORAGE_KEY_REFRESH_TOKEN = 'ai_mix_board_grefresh_token';
 const STORAGE_KEY_CLIENT_ID = 'ai_mix_board_client_id';
 const STORAGE_KEY_PKCE_VERIFIER = 'ai_mix_board_pkce_verifier';
 const STORAGE_KEY_PKCE_STATE = 'ai_mix_board_pkce_state';
 const STORAGE_KEY_OAUTH_RETURN_SEARCH = 'ai_mix_board_oauth_return_search';
+const STORAGE_KEY_CORS_PROXY = 'ai_mix_board_cors_proxy';
+const DEFAULT_AUTH_WORKER_URL = 'https://soft-poetry-46b6.farlasonao.workers.dev';
+
+export function getAuthWorkerBaseUrl(): string {
+  try {
+    const custom = localStorage.getItem(STORAGE_KEY_CORS_PROXY)?.trim();
+    const envVal =
+      (typeof import.meta !== 'undefined' && (import.meta as any)?.env?.VITE_CORS_PROXY_URL) || '';
+    const raw = (custom || envVal || DEFAULT_AUTH_WORKER_URL).trim();
+    return raw.replace(/[?&]url=.*$/i, '').replace(/\/+$/, '');
+  } catch {
+    return DEFAULT_AUTH_WORKER_URL;
+  }
+}
+
+export function getStoredRefreshToken(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY_REFRESH_TOKEN);
+  } catch {
+    return null;
+  }
+}
+
+export function hasStoredRefreshToken(): boolean {
+  return Boolean(getStoredRefreshToken());
+}
+
+let cachedAuthWorkerReady: boolean | null = null;
+let authWorkerCheckPromise: Promise<boolean> | null = null;
+
+export function isAuthRefreshWorkerReadyCached(): boolean {
+  return cachedAuthWorkerReady === true;
+}
+
+export async function checkAuthRefreshWorkerReady(force = false): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (!force && cachedAuthWorkerReady !== null) return cachedAuthWorkerReady;
+  if (!force && authWorkerCheckPromise) return authWorkerCheckPromise;
+
+  authWorkerCheckPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(`${getAuthWorkerBaseUrl()}/auth/status`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        cachedAuthWorkerReady = false;
+        return false;
+      }
+      const data = await res.json();
+      cachedAuthWorkerReady = Boolean(data?.configured);
+      return cachedAuthWorkerReady;
+    } catch {
+      cachedAuthWorkerReady = false;
+      return false;
+    } finally {
+      authWorkerCheckPromise = null;
+    }
+  })();
+
+  return authWorkerCheckPromise;
+}
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -57,8 +124,8 @@ function scheduleTokenRefresh(expiresAt: number) {
   const timeUntilExpiry = expiresAt - Date.now();
   if (timeUntilExpiry <= 0) return;
 
-  if (isLocalEnvironment()) {
-    // Local gcloud refresh is a pure HTTP call (no popup): refresh proactively before expiry
+  if (isLocalEnvironment() || hasStoredRefreshToken()) {
+    // Pure HTTP silent refresh (local gcloud or Cloudflare Worker refresh_token): refresh proactively before expiry
     const leadTime = timeUntilExpiry > 6 * 60 * 1000
       ? 5 * 60 * 1000
       : Math.max(5000, Math.floor(timeUntilExpiry * 0.2));
@@ -101,11 +168,11 @@ try {
       // Token expired, but PRESERVE user session so app can silently refresh or 1-click reconnect
       parsed.isExpired = true;
       currentUser = parsed;
-      // In local environment, attempt background silent refresh shortly after boot
-      if (isLocalEnvironment()) {
+      // Attempt background silent refresh shortly after boot if gcloud (local) or refresh_token (Worker) is available
+      if (isLocalEnvironment() || hasStoredRefreshToken()) {
         setTimeout(() => {
           refreshGoogleToken().catch(() => {});
-        }, 500);
+        }, 250);
       }
     }
   }
@@ -325,7 +392,36 @@ export async function refreshGoogleToken(): Promise<string | null> {
 
   isRefreshingPromise = (async () => {
     try {
-      // 1. If in local environment, attempt popup-free gcloud HTTP token refresh
+      // 1. If we have a stored OAuth refresh_token, silently exchange it via the Cloudflare Worker (zero popups!)
+      const storedRefreshToken = getStoredRefreshToken();
+      if (storedRefreshToken) {
+        try {
+          const refreshRes = await fetch(`${getAuthWorkerBaseUrl()}/auth/refresh`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refresh_token: storedRefreshToken }),
+          });
+          const refreshData = await refreshRes.json().catch(() => ({}));
+          if (refreshRes.ok && refreshData?.access_token) {
+            const profile = await fetchGoogleProfile(
+              refreshData.access_token,
+              Number(refreshData.expires_in) || 3600,
+              'oauth'
+            );
+            return profile.accessToken;
+          }
+          if (refreshData?.error === 'invalid_grant') {
+            // Refresh token was revoked or expired (e.g. 7-day GCP Testing cap) — clear it so user can re-auth cleanly
+            try {
+              localStorage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
+            } catch {}
+          }
+        } catch (e) {
+          console.warn('Cloudflare Worker silent token refresh failed:', e);
+        }
+      }
+
+      // 2. If in local environment, attempt popup-free gcloud HTTP token refresh
       if (isLocalEnvironment()) {
         try {
           const gcloudRes = await tryFetchLocalGcloudToken();
@@ -360,7 +456,7 @@ export async function refreshGoogleToken(): Promise<string | null> {
  * 1. OAuth 2.0 PKCE Authorization Code Flow
  * Initiates redirect to Google OAuth with PKCE parameters
  */
-export async function initiateOAuthPKCE(customClientId?: string): Promise<void> {
+export async function initiateOAuthPKCE(customClientId?: string, hintEmail?: string): Promise<void> {
   const clientId = customClientId || getCustomClientId();
   if (!clientId) {
     throw new Error('請先輸入 Google OAuth 2.0 Web Client ID 才能發起登入。');
@@ -372,6 +468,9 @@ export async function initiateOAuthPKCE(customClientId?: string): Promise<void> 
 
   sessionStorage.setItem(STORAGE_KEY_PKCE_VERIFIER, verifier);
   sessionStorage.setItem(STORAGE_KEY_PKCE_STATE, state);
+  if (window.location.search) {
+    sessionStorage.setItem(STORAGE_KEY_OAUTH_RETURN_SEARCH, window.location.search);
+  }
 
   const redirectUri = window.location.origin + window.location.pathname;
 
@@ -383,8 +482,12 @@ export async function initiateOAuthPKCE(customClientId?: string): Promise<void> 
   authUrl.searchParams.set('code_challenge', challenge);
   authUrl.searchParams.set('code_challenge_method', 'S256');
   authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('access_type', 'offline');
+  authUrl.searchParams.set('include_granted_scopes', 'true');
   authUrl.searchParams.set('prompt', 'consent');
-  authUrl.searchParams.set('access_type', 'online');
+  if (hintEmail) {
+    authUrl.searchParams.set('login_hint', hintEmail);
+  }
 
   window.location.href = authUrl.toString();
 }
@@ -463,12 +566,14 @@ export async function handleOAuthCallback(): Promise<{ success: boolean; profile
   if (code) {
     const savedVerifier = sessionStorage.getItem(STORAGE_KEY_PKCE_VERIFIER);
     const savedState = sessionStorage.getItem(STORAGE_KEY_PKCE_STATE);
+    const savedSearch = sessionStorage.getItem(STORAGE_KEY_OAUTH_RETURN_SEARCH) || '';
     const state = queryParams.get('state');
 
     sessionStorage.removeItem(STORAGE_KEY_PKCE_VERIFIER);
     sessionStorage.removeItem(STORAGE_KEY_PKCE_STATE);
+    sessionStorage.removeItem(STORAGE_KEY_OAUTH_RETURN_SEARCH);
 
-    window.history.replaceState({}, document.title, window.location.origin + window.location.pathname);
+    window.history.replaceState({}, document.title, window.location.origin + window.location.pathname + savedSearch);
 
     if (savedState && state && savedState !== state) {
       return { success: false, error: 'OAuth State 驗證失敗，可能存在 CSRF 風險。' };
@@ -481,19 +586,32 @@ export async function handleOAuthCallback(): Promise<{ success: boolean; profile
 
     try {
       const redirectUri = window.location.origin + window.location.pathname;
-      const body = new URLSearchParams({
-        client_id: clientId,
-        code,
-        grant_type: 'authorization_code',
-        redirect_uri: redirectUri,
-        ...(savedVerifier ? { code_verifier: savedVerifier } : {}),
+      const workerBase = getAuthWorkerBaseUrl();
+      let tokenRes = await fetch(`${workerBase}/auth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          redirect_uri: redirectUri,
+          ...(savedVerifier ? { code_verifier: savedVerifier } : {}),
+        }),
       });
 
-      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-      });
+      // Fallback to direct Google token endpoint only if Worker doesn't have /auth/exchange yet
+      if (tokenRes.status === 404 || tokenRes.status === 503) {
+        const body = new URLSearchParams({
+          client_id: clientId,
+          code,
+          grant_type: 'authorization_code',
+          redirect_uri: redirectUri,
+          ...(savedVerifier ? { code_verifier: savedVerifier } : {}),
+        });
+        tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString(),
+        });
+      }
 
       const tokenData = await tokenRes.json();
       if (!tokenRes.ok || !tokenData.access_token) {
@@ -501,6 +619,12 @@ export async function handleOAuthCallback(): Promise<{ success: boolean; profile
           success: false,
           error: tokenData.error_description || tokenData.error || 'Token 交換失敗',
         };
+      }
+
+      if (typeof tokenData.refresh_token === 'string' && tokenData.refresh_token) {
+        try {
+          localStorage.setItem(STORAGE_KEY_REFRESH_TOKEN, tokenData.refresh_token);
+        } catch {}
       }
 
       const profile = await fetchGoogleProfile(tokenData.access_token, Number(tokenData.expires_in) || 3600, 'oauth');
@@ -704,5 +828,6 @@ export function signOutGoogle(): void {
   currentUser = null;
   localStorage.removeItem(STORAGE_KEY_TOKEN);
   localStorage.removeItem(STORAGE_KEY_USER);
+  localStorage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
   notifyListeners();
 }

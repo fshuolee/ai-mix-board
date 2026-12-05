@@ -35,7 +35,11 @@ import {
   isAuthPopupInProgress,
   signInWithGooglePopup,
   initiateOAuthImplicit,
+  initiateOAuthPKCE,
   ensureGISLoaded,
+  checkAuthRefreshWorkerReady,
+  isAuthRefreshWorkerReadyCached,
+  hasStoredRefreshToken,
 } from './services/googleAuthService';
 import {
   listProjects,
@@ -858,6 +862,22 @@ const App: React.FC = () => {
     setIsReconnecting(true);
     setReconnectError(null);
     try {
+      // 1. If we already have a stored refresh_token, try silent Worker refresh first
+      if (hasStoredRefreshToken()) {
+        const refreshed = await refreshGoogleToken();
+        if (refreshed) {
+          setProjectDataError(null);
+          setReconnectError(null);
+          setRetryProjectLoadTrigger(c => c + 1);
+          return;
+        }
+      }
+      // 2. If Cloudflare Worker OAuth refresh is configured, use PKCE offline flow for long-lived auto-refresh
+      if (isAuthRefreshWorkerReadyCached()) {
+        await initiateOAuthPKCE(undefined, user?.email);
+        return;
+      }
+      // 3. Otherwise use GIS popup (auto-falls back to implicit redirect if GIS missing or popup blocked)
       await signInWithGooglePopup(undefined, user?.email);
       setProjectDataError(null);
       setReconnectError(null);
@@ -865,7 +885,6 @@ const App: React.FC = () => {
     } catch (err: any) {
       console.warn('Reconnect failed from canvas overlay:', err);
       if (err?.code === 'POPUP_BLOCKED' || err?.code === 'GIS_NOT_LOADED') {
-        // Automatically fall back to same-tab OAuth redirect when GIS hasn't loaded or popups are blocked
         initiateOAuthImplicit(undefined, user?.email);
         return;
       }
@@ -878,25 +897,36 @@ const App: React.FC = () => {
   const handleRedirectReconnect = useCallback(() => {
     setReconnectError(null);
     try {
-      initiateOAuthImplicit(undefined, user?.email);
+      if (isAuthRefreshWorkerReadyCached()) {
+        void initiateOAuthPKCE(undefined, user?.email);
+      } else {
+        initiateOAuthImplicit(undefined, user?.email);
+      }
     } catch (err: any) {
       setReconnectError(err?.message || '無法啟動跳轉登入');
     }
   }, [user?.email]);
 
-  // Recover Google Identity Services script automatically if the page loaded offline / woke from sleep
+  // Recover GIS script, detect Worker silent-refresh capability, and silently refresh token on wake
   useEffect(() => {
-    const retryGis = () => {
+    void checkAuthRefreshWorkerReady();
+    const handleWake = () => {
       if (typeof window !== 'undefined' && !window.google?.accounts?.oauth2) {
         void ensureGISLoaded();
       }
+      if (document.visibilityState === 'visible' && hasStoredRefreshToken()) {
+        const cur = getCurrentUser();
+        if (cur && (cur.isExpired || cur.expiresAt - Date.now() < 5 * 60 * 1000)) {
+          void refreshGoogleToken();
+        }
+      }
     };
-    retryGis();
-    window.addEventListener('online', retryGis);
-    document.addEventListener('visibilitychange', retryGis);
+    handleWake();
+    window.addEventListener('online', handleWake);
+    document.addEventListener('visibilitychange', handleWake);
     return () => {
-      window.removeEventListener('online', retryGis);
-      document.removeEventListener('visibilitychange', retryGis);
+      window.removeEventListener('online', handleWake);
+      document.removeEventListener('visibilitychange', handleWake);
     };
   }, []);
 

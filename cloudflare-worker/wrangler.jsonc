@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "soft-poetry-46b6",
+  "main": "worker.js",
+  "compatibility_date": "2026-01-01",
+  "vars": {
+    "GOOGLE_CLIENT_ID": "244200756201-evcta7f45agj41ei70cnal8jr7ur1q17.apps.googleusercontent.com"
+  }
+}

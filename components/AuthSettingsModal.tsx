@@ -31,6 +31,7 @@ import {
   refreshGoogleToken,
   initiateOAuthPKCE,
   initiateOAuthImplicit,
+  isAuthRefreshWorkerReadyCached,
   signOutGoogle,
   setManualAccessToken,
   tryFetchLocalGcloudToken,
@@ -257,12 +258,20 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
       if (clientId.trim()) {
         setCustomClientId(clientId);
       }
+      if (isAuthRefreshWorkerReadyCached()) {
+        await initiateOAuthPKCE(clientId.trim() || undefined, user?.email);
+        return;
+      }
       await signInWithGooglePopup(clientId.trim() || undefined, user?.email);
       onAuthChange();
       onClose();
     } catch (err: any) {
       if (err?.code === 'POPUP_BLOCKED' || err?.code === 'GIS_NOT_LOADED') {
+        if (isAuthRefreshWorkerReadyCached()) {
+        void initiateOAuthPKCE(clientId.trim() || undefined, user?.email);
+      } else {
         initiateOAuthImplicit(clientId.trim() || undefined, user?.email);
+      }
         return;
       }
       setError(err.message || 'Google 登入失敗');
@@ -311,7 +320,11 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
       if (clientId.trim()) {
         setCustomClientId(clientId);
       }
-      initiateOAuthImplicit(clientId.trim() || undefined, user?.email);
+      if (isAuthRefreshWorkerReadyCached()) {
+        void initiateOAuthPKCE(clientId.trim() || undefined, user?.email);
+      } else {
+        initiateOAuthImplicit(clientId.trim() || undefined, user?.email);
+      }
     } catch (err: any) {
       setError(err.message || 'OAuth 發起失敗');
       setIsSigningIn(false);
