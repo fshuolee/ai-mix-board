@@ -92,7 +92,7 @@ const TopNavigation: React.FC<TopNavigationProps> = ({
   };
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-30 pt-[var(--safe-area-top)] h-[calc(var(--safe-area-top)+var(--navigation-height))] flex items-center justify-between gap-1.5 sm:gap-3 px-2.5 sm:px-4 bg-gray-950/85 backdrop-blur-md border-b border-gray-800/80 shadow-lg select-none">
+    <header className="fixed top-0 left-0 right-0 z-[var(--z-header)] pt-[var(--safe-area-top)] h-[calc(var(--safe-area-top)+var(--navigation-height))] flex items-center justify-between gap-1.5 sm:gap-3 px-2.5 sm:px-4 bg-gray-950/85 backdrop-blur-md border-b border-gray-800/80 shadow-lg select-none">
       {/* Left Section: Logo & Project Switcher */}
       <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink">
         {/* Brand Logo */}

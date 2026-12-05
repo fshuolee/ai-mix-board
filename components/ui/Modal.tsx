@@ -69,6 +69,8 @@ export interface ModalProps {
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   /** Extra classes for the panel (e.g. a fixed height). */
   className?: string;
+  /** Semantic stacking layer: 'modal' (default) or 'dialog' (confirmations always above modals). */
+  layer?: 'modal' | 'dialog';
   children: React.ReactNode;
 }
 
@@ -81,6 +83,7 @@ export const Modal: React.FC<ModalProps> = ({
   closeOnBackdrop = true,
   initialFocusRef,
   className = '',
+  layer = 'modal',
   children,
 }) => {
   const titleId = useId();
@@ -159,7 +162,7 @@ export const Modal: React.FC<ModalProps> = ({
   return createPortal(
     <ModalContext.Provider value={{ titleId, onClose, busy }}>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/70 backdrop-blur-sm animate-fadeIn"
+        className={`fixed inset-0 ${layer === 'dialog' ? 'z-[var(--z-dialog)]' : 'z-[var(--z-modal)]'} flex items-center justify-center p-2.5 sm:p-4 bg-black/70 backdrop-blur-sm animate-fadeIn`}
         onMouseDown={e => {
           // Only a press that starts on the backdrop itself dismisses; drags out of inputs never do.
           if (closeOnBackdrop && !busy && e.target === e.currentTarget) onClose();

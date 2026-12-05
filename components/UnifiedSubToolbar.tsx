@@ -150,7 +150,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
 
   return (
     <div
-      className="fixed top-[calc(var(--safe-area-top)+var(--navigation-height))] left-0 right-0 z-30 h-[var(--subtoolbar-height)] px-1.5 sm:px-4 bg-gray-950/85 backdrop-blur-xl border-b border-gray-800/80 shadow-sm flex items-center justify-between gap-1 select-none pointer-events-auto overflow-visible"
+      className="fixed top-[calc(var(--safe-area-top)+var(--navigation-height))] left-0 right-0 z-[var(--z-toolbar)] h-[var(--subtoolbar-height)] px-1.5 sm:px-4 bg-gray-950/85 backdrop-blur-xl border-b border-gray-800/80 shadow-sm flex items-center justify-between gap-1 select-none pointer-events-auto overflow-visible"
       onPointerDown={e => e.stopPropagation()}
     >
       {/* Left side: Main Unified Toolbar Grouping */}

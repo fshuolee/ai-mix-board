@@ -130,6 +130,17 @@ body.space-pan-dragging * {
   --canvas-overlay-gap: 0.625rem;
   --canvas-bottom-clearance: calc(5.5rem + var(--safe-area-bottom));
   --canvas-notice-max-width: 40rem;
+
+  /* Unified UI Z-Index Layering System (single source of truth; see utils/zIndex.ts) */
+  --z-canvas: 0;          /* Infinite canvas stage (isolated stacking context) */
+  --z-hud: 20;            /* CanvasOverlayStack (model selector, notices), Minimap, BottomDock */
+  --z-toolbar: 30;        /* UnifiedSubToolbar & its dropdowns */
+  --z-header: 35;         /* TopNavigation bar */
+  --z-panel-backdrop: 38; /* Mobile Inspector backdrop */
+  --z-panel: 40;          /* InspectorPanel, Inspector toggle, MultiSelectionBar */
+  --z-popover: 50;        /* ProjectMenu, ContextMenu, BoardTabs switcher popover */
+  --z-modal: 60;          /* Modal dialogs & MediaViewerModal */
+  --z-dialog: 70;         /* ConfirmDialog & AssetDeletionDialog (always above any open modal) */
 }
 
 .scrollbar-none {
@@ -145,8 +156,8 @@ body.space-pan-dragging * {
   position: fixed;
   top: calc(var(--canvas-chrome-height) + var(--canvas-overlay-gap));
   inset-inline: var(--canvas-overlay-gap);
-  /* Toolbar menus (30), the inspector (40), and dialogs (50) retain priority. */
-  z-index: 20;
+  /* Toolbar (30), header (35), panels (40), popovers (50), modals (60), dialogs (70) sit above HUD. */
+  z-index: var(--z-hud);
   display: flex;
   flex-direction: column;
   align-items: center;

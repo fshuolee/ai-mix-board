@@ -200,12 +200,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     <>
       {/* Mobile overlay backdrop so tapping outside dismisses the drawer */}
       <div
-        className="fixed inset-0 top-[var(--canvas-chrome-height)] z-30 bg-black/50 backdrop-blur-[2px] md:hidden"
+        className="fixed inset-0 top-[var(--canvas-chrome-height)] z-[var(--z-panel-backdrop)] bg-black/50 backdrop-blur-[2px] md:hidden"
         onClick={onClose}
         onPointerDown={e => e.stopPropagation()}
       />
       <aside
-        className="fixed top-[var(--canvas-chrome-height)] right-0 bottom-0 w-[min(100vw,24rem)] sm:w-96 z-40 pb-[var(--safe-area-bottom)] bg-gray-900/95 backdrop-blur-2xl border-l border-gray-800 shadow-2xl flex flex-col select-none text-gray-200 transition-all duration-300 animate-in slide-in-from-right-8 pointer-events-auto"
+        className="fixed top-[var(--canvas-chrome-height)] right-0 bottom-0 w-[min(100vw,24rem)] sm:w-96 z-[var(--z-panel)] pb-[var(--safe-area-bottom)] bg-gray-900/95 backdrop-blur-2xl border-l border-gray-800 shadow-2xl flex flex-col select-none text-gray-200 transition-all duration-300 animate-in slide-in-from-right-8 pointer-events-auto"
         onPointerDown={e => e.stopPropagation()}
       >
       {/* 1. Header with Model Info & Tabs */}

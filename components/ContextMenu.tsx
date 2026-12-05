@@ -155,7 +155,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-gray-900/95 backdrop-blur-xl border border-gray-700/80 rounded-2xl shadow-2xl p-1.5 min-w-[210px] max-w-[calc(100vw-1.5rem)] overflow-y-auto text-xs text-gray-200 select-none animate-in fade-in zoom-in-95 duration-150"
+      className="fixed z-[var(--z-popover)] bg-gray-900/95 backdrop-blur-xl border border-gray-700/80 rounded-2xl shadow-2xl p-1.5 min-w-[210px] max-w-[calc(100vw-1.5rem)] overflow-y-auto text-xs text-gray-200 select-none animate-in fade-in zoom-in-95 duration-150"
       style={{ left: `${safeX}px`, top: `${safeY}px`, maxHeight: `${availableHeight}px` }}
       onContextMenu={e => e.preventDefault()}
       onPointerDown={e => e.stopPropagation()}

@@ -274,7 +274,7 @@ const ProjectMenu: React.FC<ProjectMenuProps> = ({
         ref={menuRef}
         role="menu"
         style={{ top: position.top, left: position.left, width: MENU_WIDTH }}
-        className="fixed z-50 flex flex-col bg-gray-900/95 backdrop-blur-2xl border border-gray-700/80 rounded-2xl shadow-2xl text-gray-200 animate-fadeIn overflow-hidden"
+        className="fixed z-[var(--z-popover)] flex flex-col bg-gray-900/95 backdrop-blur-2xl border border-gray-700/80 rounded-2xl shadow-2xl text-gray-200 animate-fadeIn overflow-hidden"
       >
         {/* Header: title, count, create */}
         <div className="flex items-center justify-between px-3 pt-3 pb-2">
@@ -502,7 +502,7 @@ const ProjectMenu: React.FC<ProjectMenuProps> = ({
           ref={optionsRef}
           role="menu"
           style={{ top: options.top, left: options.left, width: OPTIONS_WIDTH }}
-          className="fixed z-50 p-1.5 bg-gray-900/95 backdrop-blur-xl border border-gray-700/80 rounded-xl shadow-2xl text-xs text-gray-200 animate-fadeIn"
+          className="fixed z-[var(--z-popover)] p-1.5 bg-gray-900/95 backdrop-blur-xl border border-gray-700/80 rounded-xl shadow-2xl text-xs text-gray-200 animate-fadeIn"
         >
           <button
             type="button"

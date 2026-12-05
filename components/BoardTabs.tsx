@@ -261,7 +261,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
       className={`${
         embedded
           ? 'relative flex items-center min-w-0 w-full sm:w-auto max-w-full'
-          : 'fixed bottom-[calc(0.75rem+var(--safe-area-bottom))] left-3 sm:bottom-6 sm:left-6 z-20 flex items-center min-w-0 max-w-[calc(100vw-360px)] max-sm:max-w-[calc(100vw-1.5rem)]'
+          : 'fixed bottom-[calc(0.75rem+var(--safe-area-bottom))] left-3 sm:bottom-6 sm:left-6 z-[var(--z-hud)] flex items-center min-w-0 max-w-[calc(100vw-360px)] max-sm:max-w-[calc(100vw-1.5rem)]'
       } select-none transition-opacity duration-200 ${
         disabled ? 'pointer-events-none opacity-40' : ''
       }`}
@@ -288,7 +288,7 @@ const BoardTabs: React.FC<BoardTabsProps> = ({
 
           {/* Overview List Modal / Dropdown */}
           {isOverviewOpen && (
-            <div className="absolute bottom-full left-0 mb-3 w-[min(20rem,calc(100vw-1.5rem))] max-h-96 bg-gray-900/95 backdrop-blur-2xl border border-gray-700/80 rounded-2xl shadow-2xl p-2 z-50 flex flex-col animate-fadeIn">
+            <div className="absolute bottom-full left-0 mb-3 w-[min(20rem,calc(100vw-1.5rem))] max-h-96 bg-gray-900/95 backdrop-blur-2xl border border-gray-700/80 rounded-2xl shadow-2xl p-2 z-[var(--z-popover)] flex flex-col animate-fadeIn">
               {/* Search & Header */}
               <div className="p-2 border-b border-gray-800 flex flex-col gap-2">
                 <div className="flex items-center justify-between">

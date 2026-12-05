@@ -74,7 +74,7 @@ const MultiSelectionBar: React.FC<MultiSelectionBarProps> = ({
 
   return (
     <div
-      className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 p-1.5 bg-gray-900/90 backdrop-blur-xl border border-gray-700/80 rounded-2xl shadow-2xl text-xs text-gray-200 select-none animate-in fade-in slide-in-from-bottom-4 duration-200 pointer-events-auto"
+      className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[var(--z-panel)] flex items-center gap-1 p-1.5 bg-gray-900/90 backdrop-blur-xl border border-gray-700/80 rounded-2xl shadow-2xl text-xs text-gray-200 select-none animate-in fade-in slide-in-from-bottom-4 duration-200 pointer-events-auto"
       onPointerDown={e => e.stopPropagation()}
     >
       {/* Selection Count Pill */}

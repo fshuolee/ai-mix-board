@@ -7,6 +7,7 @@ import { getAccessToken, subscribeAuth } from '../services/googleAuthService';
 import { fetchImageBlob } from '../services/atlasCloudService';
 import { loadNodeImage } from '../services/imageInputService';
 import { hasImageEdits, renderEditedImage } from '../utils/imageEditing';
+import { CANVAS_NODE_Z } from '../utils/zIndex';
 
 const LazyImageEditorModal = React.lazy(() =>
   import('./ImageEditorModal').then(m => ({ default: m.ImageEditorModal }))
@@ -407,7 +408,7 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
     width: `${node.width}px`,
     height: `${node.height}px`,
     transform: `translate3d(${node.x}px, ${node.y}px, 0)`,
-    zIndex: isSelected ? (isMultiSelecting ? 50 : 100) : undefined,
+    zIndex: isSelected ? (isMultiSelecting ? CANVAS_NODE_Z.multiSelected : CANVAS_NODE_Z.activeSelected) : undefined,
     willChange: isSelected ? 'transform' : 'auto',
     contain: 'layout style',
     outline: isCut

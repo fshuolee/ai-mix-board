@@ -168,7 +168,7 @@ export const Minimap: React.FC<MinimapProps> = ({
     return (
       <button
         onClick={() => setIsOpen(true)}
-        className={`fixed top-[calc(var(--canvas-chrome-height)+0.625rem)] z-20 p-2 sm:p-2.5 bg-gray-900/90 hover:bg-gray-800 text-gray-300 hover:text-white border border-gray-700/80 rounded-xl shadow-xl backdrop-blur-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 text-xs font-medium ${
+        className={`fixed top-[calc(var(--canvas-chrome-height)+0.625rem)] z-[var(--z-hud)] p-2 sm:p-2.5 bg-gray-900/90 hover:bg-gray-800 text-gray-300 hover:text-white border border-gray-700/80 rounded-xl shadow-xl backdrop-blur-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 text-xs font-medium ${
           className || 'right-2.5 sm:right-4'
         }`}
         title="開啟畫布小地圖 (Minimap)"
@@ -184,7 +184,7 @@ export const Minimap: React.FC<MinimapProps> = ({
 
   return (
     <div
-      className={`fixed top-[calc(var(--canvas-chrome-height)+3.25rem)] sm:top-[calc(var(--canvas-chrome-height)+0.625rem)] z-20 bg-gray-950/92 border border-gray-800/90 rounded-2xl shadow-2xl backdrop-blur-xl select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
+      className={`fixed top-[calc(var(--canvas-chrome-height)+3.25rem)] sm:top-[calc(var(--canvas-chrome-height)+0.625rem)] z-[var(--z-hud)] bg-gray-950/92 border border-gray-800/90 rounded-2xl shadow-2xl backdrop-blur-xl select-none animate-in fade-in zoom-in-95 duration-150 overflow-hidden ${
         className || 'right-2.5 sm:right-4'
       }`}
       onPointerDown={e => e.stopPropagation()}

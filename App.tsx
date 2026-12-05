@@ -4346,9 +4346,9 @@ const App: React.FC = () => {
         locale={locale}
       />
 
-      {/* Infinite Canvas with Drag-and-Drop Image File Support */}
+      {/* Infinite Canvas with Drag-and-Drop Image File Support (isolated stacking context) */}
       <div
-        className={`w-full h-full relative overflow-hidden select-none ${
+        className={`w-full h-full relative z-[var(--z-canvas)] overflow-hidden select-none ${
           isPanning
             ? 'cursor-grabbing canvas-is-panning'
             : isSpacePressed
@@ -4688,7 +4688,7 @@ const App: React.FC = () => {
 
       {/* Unified Bottom Dock: Portrait mobile stacks Generate above full-width BoardTabs; sm+ places them side-by-side */}
       <div
-        className={`fixed bottom-0 left-0 z-20 flex flex-col-reverse sm:flex-row sm:items-end sm:justify-between gap-2 sm:gap-3 px-2.5 sm:px-6 pt-1 pb-[calc(0.625rem+var(--safe-area-bottom))] sm:pb-6 pointer-events-none transition-all duration-300 ${
+        className={`fixed bottom-0 left-0 z-[var(--z-hud)] flex flex-col-reverse sm:flex-row sm:items-end sm:justify-between gap-2 sm:gap-3 px-2.5 sm:px-6 pt-1 pb-[calc(0.625rem+var(--safe-area-bottom))] sm:pb-6 pointer-events-none transition-all duration-300 ${
           isInspectorOpen ? 'right-0 md:right-[384px]' : 'right-0'
         } ${marqueeBox ? 'select-none' : ''}`}
       >
@@ -5062,7 +5062,7 @@ const App: React.FC = () => {
       {/* Canvas Side Parameters Drawer Arrow Toggle Button */}
       <button
         onClick={handleToggleInspector}
-        className={`fixed top-1/2 -translate-y-1/2 z-50 items-center justify-center w-6 h-12 rounded-l-xl bg-gray-900/90 hover:bg-gray-800 border border-r-0 border-gray-700/80 text-gray-400 hover:text-white shadow-2xl backdrop-blur-md transition-all duration-300 active:scale-95 cursor-pointer ${
+        className={`fixed top-1/2 -translate-y-1/2 z-[var(--z-panel)] items-center justify-center w-6 h-12 rounded-l-xl bg-gray-900/90 hover:bg-gray-800 border border-r-0 border-gray-700/80 text-gray-400 hover:text-white shadow-2xl backdrop-blur-md transition-all duration-300 active:scale-95 cursor-pointer ${
           isInspectorOpen ? 'hidden md:flex md:right-96' : 'flex right-0'
         }`}
         title={isInspectorOpen ? '收合參數面板 (Inspector)' : '展開參數面板 (Inspector)'}

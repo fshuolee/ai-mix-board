@@ -74,7 +74,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const cancel = () => onChoose(null);
 
   return (
-    <Modal isOpen={isOpen} onClose={cancel} size="md" busy={busy} initialFocusRef={cancelRef}>
+    <Modal isOpen={isOpen} onClose={cancel} size="md" busy={busy} initialFocusRef={cancelRef} layer="dialog">
       <ModalHeader title={title} icon={icon ?? <AlertTriangle />} tone={resolvedTone} hideClose />
       {(message || (details && details.length > 0)) && (
         <ModalBody className="px-6 py-5 space-y-3">
