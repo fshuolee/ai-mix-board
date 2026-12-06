@@ -1764,6 +1764,22 @@ const App: React.FC = () => {
       if ((e.target as HTMLElement)?.closest?.('[data-canvas-overlay]')) return;
       if (e.pointerType !== 'touch') return;
 
+      // A primary touch pointer ALWAYS begins a brand-new 1-finger gesture;
+      // any leftover entries in activeTouchPointersRef are guaranteed stale ghosts (e.g. missed pointerup).
+      if (e.isPrimary) {
+        activeTouchPointersRef.current.clear();
+        pinchStateRef.current = null;
+      }
+
+      // If no finger is currently down and the user tapped an interactive control inside a node,
+      // don't register it as a canvas touch pointer.
+      if (
+        activeTouchPointersRef.current.size === 0 &&
+        (e.target as HTMLElement)?.closest?.('button, a, input, textarea, select')
+      ) {
+        return;
+      }
+
       activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (activeTouchPointersRef.current.size >= 2) {
         clearCanvasLongPress();
@@ -1791,6 +1807,10 @@ const App: React.FC = () => {
 
     // Multi-touch is already intercepted in capture phase; guard here as well
     if (e.pointerType === 'touch') {
+      if (e.isPrimary && !activeTouchPointersRef.current.has(e.pointerId)) {
+        activeTouchPointersRef.current.clear();
+        pinchStateRef.current = null;
+      }
       activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (activeTouchPointersRef.current.size >= 2 || pinchStateRef.current) {
         clearCanvasLongPress();
@@ -2216,13 +2236,48 @@ const App: React.FC = () => {
         handlePointerUp(e);
       }
     };
+    const clearAllTouchPointers = () => {
+      activeTouchPointersRef.current.clear();
+      pinchStateRef.current = null;
+    };
+    const handleGlobalTouchEndOrCancel = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        activeTouchPointersRef.current.clear();
+        if (pinchStateRef.current) {
+          pinchStateRef.current = null;
+          setIsPanning(false);
+          dragInfoRef.current = null;
+        }
+      }
+    };
+    const handleGlobalTouchStart = (e: TouchEvent) => {
+      // Note: pointerdown fires before touchstart on Chrome/Safari, so when 1 physical finger is down,
+      // activeTouchPointersRef legitimately has size 1. Only purge if stale ghosts caused size > 1.
+      if (e.touches.length === 1 && activeTouchPointersRef.current.size > 1) {
+        const entries = Array.from(activeTouchPointersRef.current.entries());
+        const latest = entries[entries.length - 1];
+        activeTouchPointersRef.current.clear();
+        if (latest) activeTouchPointersRef.current.set(latest[0], latest[1]);
+        pinchStateRef.current = null;
+      }
+    };
     window.addEventListener('pointermove', handleGlobalPointerMove, { passive: true });
     window.addEventListener('pointerup', handleGlobalPointerUp);
     window.addEventListener('pointercancel', handleGlobalPointerUp);
+    window.addEventListener('touchstart', handleGlobalTouchStart, { passive: true, capture: true });
+    window.addEventListener('touchend', handleGlobalTouchEndOrCancel, { passive: true, capture: true });
+    window.addEventListener('touchcancel', handleGlobalTouchEndOrCancel, { passive: true, capture: true });
+    window.addEventListener('blur', clearAllTouchPointers);
+    document.addEventListener('visibilitychange', clearAllTouchPointers);
     return () => {
       window.removeEventListener('pointermove', handleGlobalPointerMove);
       window.removeEventListener('pointerup', handleGlobalPointerUp);
       window.removeEventListener('pointercancel', handleGlobalPointerUp);
+      window.removeEventListener('touchstart', handleGlobalTouchStart, true);
+      window.removeEventListener('touchend', handleGlobalTouchEndOrCancel, true);
+      window.removeEventListener('touchcancel', handleGlobalTouchEndOrCancel, true);
+      window.removeEventListener('blur', clearAllTouchPointers);
+      document.removeEventListener('visibilitychange', clearAllTouchPointers);
     };
   }, [processPointerMove, handlePointerUp, handleTouchPinchMove]);
 
