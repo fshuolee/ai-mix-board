@@ -1,4 +1,5 @@
 import { GoogleUserProfile } from '../types';
+import { getWorkerBaseUrl } from './corsProxyService';
 
 declare global {
   interface Window {
@@ -13,19 +14,9 @@ const STORAGE_KEY_CLIENT_ID = 'ai_mix_board_client_id';
 const STORAGE_KEY_PKCE_VERIFIER = 'ai_mix_board_pkce_verifier';
 const STORAGE_KEY_PKCE_STATE = 'ai_mix_board_pkce_state';
 const STORAGE_KEY_OAUTH_RETURN_SEARCH = 'ai_mix_board_oauth_return_search';
-const STORAGE_KEY_CORS_PROXY = 'ai_mix_board_cors_proxy';
-const DEFAULT_AUTH_WORKER_URL = 'https://soft-poetry-46b6.farlasonao.workers.dev';
 
 export function getAuthWorkerBaseUrl(): string {
-  try {
-    const custom = localStorage.getItem(STORAGE_KEY_CORS_PROXY)?.trim();
-    const envVal =
-      (typeof import.meta !== 'undefined' && (import.meta as any)?.env?.VITE_CORS_PROXY_URL) || '';
-    const raw = (custom || envVal || DEFAULT_AUTH_WORKER_URL).trim();
-    return raw.replace(/[?&]url=.*$/i, '').replace(/\/+$/, '');
-  } catch {
-    return DEFAULT_AUTH_WORKER_URL;
-  }
+  return getWorkerBaseUrl();
 }
 
 export function getStoredRefreshToken(): string | null {

@@ -11,6 +11,7 @@ import {
 } from './dbService';
 import { createProjectSpreadsheet } from './googleSheetsService';
 import { refreshGoogleToken } from './googleAuthService';
+import { fetchImageBlob } from './corsProxyService';
 
 const ROOT_FOLDER_NAME = 'ai-mix-board';
 
@@ -634,7 +635,6 @@ async function syncUnuploadedMediaNodes(
         (mediaNode.content.startsWith('http://') || mediaNode.content.startsWith('https://')) &&
         !mediaNode.content.includes('drive.google.com/file/')
       ) {
-        const { fetchImageBlob } = await import('./atlasCloudService');
         blob = await fetchImageBlob(mediaNode.content).catch(() => null);
       }
 

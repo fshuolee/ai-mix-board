@@ -7,7 +7,7 @@
  *   --z-toolbar (30)        UnifiedSubToolbar & its dropdowns
  *   --z-header (35)         TopNavigation bar
  *   --z-panel-backdrop (38) Mobile side-panel backdrop
- *   --z-panel (40)          InspectorPanel, Inspector edge toggle, MultiSelectionBar
+ *   --z-panel (40)          InspectorPanel, Inspector edge toggle
  *   --z-popover (50)        ProjectMenu, ContextMenu, BoardTabs switcher popover
  *   --z-modal (60)          Standard Modals & MediaViewerModal
  *   --z-dialog (70)         Critical ConfirmDialog / AssetDeletionDialog (always above modals)

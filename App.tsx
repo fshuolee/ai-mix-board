@@ -98,12 +98,10 @@ import {
 import UnifiedSubToolbar from './components/UnifiedSubToolbar';
 import { Minimap } from './components/Minimap';
 import { filterVisibleCanvasNodes } from './utils/viewportCulling';
-import {
-  checkForAppUpdate,
-  hasAttemptedAutoReload,
-  performManualAppUpdate,
-  performSafeAutoReload,
-} from './services/versionCheckService';
+import { CanvasStateOverlays } from './components/CanvasStateOverlays';
+import { useAppAutoUpdate } from './hooks/useAppAutoUpdate';
+import { useBoardExport } from './hooks/useBoardExport';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 
 const ModelSelectorModal = React.lazy(() => import('./components/ModelSelectorModal'));
 const ProjectModal = React.lazy(() => import('./components/ProjectModal'));
@@ -1159,62 +1157,20 @@ const App: React.FC = () => {
     }
   }, [currentProject?.id, isLoadingProjectData, unuploadedAssetCount, isSyncingAssets, runBackgroundAssetSync]);
 
-  // Automatic deployment update detection: silently reloads idle tabs when a new version is live,
-  // or shows a non-intrusive update pill if the user is actively working.
-  const [pendingAppUpdateBuildId, setPendingAppUpdateBuildId] = useState<string | null>(null);
-  const isBusyForAutoReloadRef = useRef(false);
-  isBusyForAutoReloadRef.current = Boolean(
-    isSyncingAssets ||
-      isLoadingProjectData ||
-      isSavingSheetRef.current ||
-      saveTimerRef.current ||
-      isAnySharedModalOpen() ||
-      allNodes.some(n => n.status === 'generating' || (n.type === 'image' && n.variantStatus === 'generating'))
-  );
-
-  useEffect(() => {
-    let lastCheckedAt = 0;
-    const CHECK_COOLDOWN_MS = 60_000;
-    const POLL_INTERVAL_MS = 3 * 60_000;
-
-    const runCheck = async (force = false) => {
-      if (document.visibilityState !== 'visible') return;
-      const now = Date.now();
-      if (!force && now - lastCheckedAt < CHECK_COOLDOWN_MS) return;
-      lastCheckedAt = now;
-
-      const remoteBuildId = await checkForAppUpdate();
-      if (!remoteBuildId) return;
-
-      const busy = Boolean(
-        isBusyForAutoReloadRef.current || isSavingSheetRef.current || saveTimerRef.current
-      );
-      if (!busy && !hasAttemptedAutoReload(remoteBuildId)) {
-        const reloaded = await performSafeAutoReload(remoteBuildId);
-        if (reloaded) return;
-      }
-      setPendingAppUpdateBuildId(remoteBuildId);
-    };
-
-    const onVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void runCheck(false);
-      }
-    };
-
-    const intervalId = window.setInterval(() => {
-      void runCheck(true);
-    }, POLL_INTERVAL_MS);
-
-    document.addEventListener('visibilitychange', onVisibilityOrFocus);
-    window.addEventListener('focus', onVisibilityOrFocus);
-
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
-      window.removeEventListener('focus', onVisibilityOrFocus);
-    };
-  }, []);
+  // Automatic deployment update detection (silently reloads idle tabs or shows update pill)
+  const { hasAppUpdate, applyAppUpdate } = useAppAutoUpdate({
+    getIsBusy: () =>
+      Boolean(
+        isSyncingAssets ||
+          isLoadingProjectData ||
+          isSavingSheetRef.current ||
+          saveTimerRef.current ||
+          isAnySharedModalOpen() ||
+          allNodesRef.current.some(
+            n => n.status === 'generating' || (n.type === 'image' && n.variantStatus === 'generating')
+          )
+      ),
+  });
 
   // Remote Google Sheet sync: detect when another device updated this project and reload cleanly
   const refreshProjectFromRemoteIfNewer = useCallback(
@@ -3786,235 +3742,55 @@ const App: React.FC = () => {
     setViewports(prev => ({ ...prev, [currentBoardIdRef.current]: newView }));
   }, []);
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const isInputActive =
-        document.activeElement?.tagName === 'TEXTAREA' ||
-        document.activeElement?.tagName === 'INPUT' ||
-        (document.activeElement as HTMLElement)?.isContentEditable;
-
-      const isAnyModalOpen =
-        isModelModalOpen ||
+  // Global keyboard shortcuts & clipboard paste
+  useKeyboardShortcuts({
+    isAnyLocalModalOpen: Boolean(
+      isModelModalOpen ||
         isProjectModalOpen ||
         isAuthModalOpen ||
         isRescueModalOpen ||
         isPasswordModalOpen ||
-        Boolean(infoModalNode) ||
-        Boolean(orphanAssetModal) ||
-        isAnySharedModalOpen();
-      // Dialogs own the keyboard while open (Modal handles Escape / Tab itself).
-      if (isAnyModalOpen) return;
-
-      // Toggle Censored Lock / Unlock with Alt+L or Cmd+Shift+L
-      if (
-        (e.altKey && e.key.toLowerCase() === 'l') ||
-        ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'l')
-      ) {
-        e.preventDefault();
-        handleToggleLockSession();
-        return;
+        infoModalNode ||
+        orphanAssetModal
+    ),
+    isContextMenuOpen: contextMenu.isOpen,
+    isCurrentBoardLockedRef,
+    isSpacePressedRef,
+    isPanDragging: () => dragInfoRef.current?.type === 'pan',
+    selectedNodeIds,
+    currentBoardNodes,
+    viewRef,
+    currentBoardIdRef,
+    setIsSpacePressed,
+    setIsPanning,
+    setView,
+    setViewports,
+    setSelectedNodeIds,
+    onToggleLockSession: handleToggleLockSession,
+    onUndo: handleUndo,
+    onRedo: handleRedo,
+    onToggleInspector: handleToggleInspector,
+    onExecute: handleExecute,
+    onDuplicateNode: handleDuplicateNode,
+    onCut: handleCut,
+    onCopy: handleCopy,
+    onDeleteNodes: handleDeleteNodes,
+    onFitToView: fitToView,
+    onCloseContextMenu: () => setContextMenu(prev => ({ ...prev, isOpen: false })),
+    onEscapeClearSelection: () => {
+      setSelectedNodeIds(new Set());
+      setCutNodeIds(new Set());
+      clearInternalCutState();
+      setClipboardMeta(prev => (prev ? { ...prev, isCut: false } : null));
+    },
+    onAutoArrangeSelected: () => {
+      const selected = currentBoardNodes.filter(n => selectedNodeIds.has(n.id));
+      if (selected.length > 1) {
+        autoArrangeNodes(selected, 'grid', updateMultipleNodes);
       }
-
-      // When current board is locked, prevent all modification shortcuts (Undo, Redo, Cut, Copy, Paste, Delete, Duplicate, Execute, Auto-Arrange, Select-All)
-      if (isCurrentBoardLockedRef.current) {
-        if (
-          ((e.metaKey || e.ctrlKey) &&
-            (e.key.toLowerCase() === 'z' ||
-              e.key.toLowerCase() === 'y' ||
-              e.key.toLowerCase() === 'd' ||
-              e.key.toLowerCase() === 'x' ||
-              e.key.toLowerCase() === 'c' ||
-              e.key.toLowerCase() === 'v' ||
-              e.key.toLowerCase() === 'a')) ||
-          e.key === 'Delete' ||
-          e.key === 'Backspace' ||
-          (e.key === 'Enter' && e.shiftKey) ||
-          (e.altKey && e.key.toLowerCase() === 'g')
-        ) {
-          e.preventDefault();
-          return;
-        }
-      }
-
-      // Space key for panning cursor - completely enter pan mode
-      if (e.code === 'Space' && !isInputActive) {
-        e.preventDefault();
-        if (!isSpacePressedRef.current) {
-          isSpacePressedRef.current = true;
-          setIsSpacePressed(true);
-        }
-        return;
-      }
-
-      // Undo with Cmd+Z / Ctrl+Z (without Shift)
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
-        if (!isInputActive) {
-          e.preventDefault();
-          handleUndo();
-          return;
-        }
-      }
-
-      // Redo with Cmd+Shift+Z / Ctrl+Shift+Z / Ctrl+Y
-      if (
-        ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'z') ||
-        (!e.metaKey && e.ctrlKey && e.key.toLowerCase() === 'y')
-      ) {
-        if (!isInputActive) {
-          e.preventDefault();
-          handleRedo();
-          return;
-        }
-      }
-
-      // Toggle Inspector with Cmd+I / Ctrl+I
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
-        if (!isInputActive) {
-          e.preventDefault();
-          handleToggleInspector();
-          return;
-        }
-      }
-
-      // Execute with Shift+Enter or Cmd+Enter / Ctrl+Enter
-      if (e.key === 'Enter' && (e.shiftKey || e.metaKey || e.ctrlKey)) {
-        if (selectedNodeIds.size > 0) {
-          e.preventDefault();
-          handleExecute();
-          return;
-        }
-      }
-
-      // Duplicate selected with Cmd+D / Ctrl+D
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        const selected = currentBoardNodes.filter(n => selectedNodeIds.has(n.id));
-        selected.forEach(node => handleDuplicateNode(node));
-      }
-
-      // Cut with Cmd+X / Ctrl+X
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'x') {
-        if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return;
-        e.preventDefault();
-        handleCut();
-      }
-
-      // Copy with Cmd+C / Ctrl+C
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
-        if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return;
-        handleCopy();
-      }
-
-      // Paste with Cmd+V / Ctrl+V
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {
-        if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return;
-        // Native paste event handled by window.addEventListener('paste', handlePaste)
-      }
-
-      // Delete with Delete or Backspace
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return;
-        if (selectedNodeIds.size > 0) {
-          handleDeleteNodes(Array.from(selectedNodeIds));
-        }
-      }
-
-      // Fit to View (F key or Shift+1)
-      if (
-        (e.shiftKey && e.key === '!') ||
-        (e.key.toLowerCase() === 'f' && !e.metaKey && !e.ctrlKey)
-      ) {
-        if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return;
-        e.preventDefault();
-        fitToView();
-      }
-
-      // Zoom in / out / reset via Cmd/Ctrl + '+', '-', '0' (preventing browser UI zoom)
-      if ((e.metaKey || e.ctrlKey) && !isInputActive) {
-        if (e.key === '=' || e.key === '+') {
-          e.preventDefault();
-          const newZoom = Math.min(5, viewRef.current.zoom * 1.2);
-          const newView = { ...viewRef.current, zoom: newZoom };
-          viewRef.current = newView;
-          setView(newView);
-          setViewports(prev => ({ ...prev, [currentBoardIdRef.current]: newView }));
-        } else if (e.key === '-' || e.key === '_') {
-          e.preventDefault();
-          const newZoom = Math.max(0.1, viewRef.current.zoom / 1.2);
-          const newView = { ...viewRef.current, zoom: newZoom };
-          viewRef.current = newView;
-          setView(newView);
-          setViewports(prev => ({ ...prev, [currentBoardIdRef.current]: newView }));
-        } else if (e.key === '0') {
-          e.preventDefault();
-          const newView = { ...viewRef.current, zoom: 1 };
-          viewRef.current = newView;
-          setView(newView);
-          setViewports(prev => ({ ...prev, [currentBoardIdRef.current]: newView }));
-        }
-      }
-
-      // Select All (Cmd+A / Ctrl+A)
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
-        if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return;
-        e.preventDefault();
-        setSelectedNodeIds(new Set(currentBoardNodes.map(n => n.id)));
-      }
-
-      // Escape to Close Modals / Context Menu / Deselect All & Cancel Cut
-      if (e.key === 'Escape') {
-        if (contextMenu.isOpen) {
-          setContextMenu(prev => ({ ...prev, isOpen: false }));
-          return;
-        }
-        setSelectedNodeIds(new Set());
-        setCutNodeIds(new Set());
-        clearInternalCutState();
-        setClipboardMeta(prev => (prev ? { ...prev, isCut: false } : null));
-      }
-
-      // Auto Arrange (Alt+G)
-      if (e.altKey && e.key.toLowerCase() === 'g') {
-        if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return;
-        e.preventDefault();
-        const selected = currentBoardNodes.filter(n => selectedNodeIds.has(n.id));
-        if (selected.length > 1) {
-          autoArrangeNodes(selected, 'grid', updateMultipleNodes);
-        }
-      }
-    };
-
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        isSpacePressedRef.current = false;
-        setIsSpacePressed(false);
-        if (!dragInfoRef.current || dragInfoRef.current.type !== 'pan') {
-          setIsPanning(false);
-        }
-      }
-    };
-
-    const handleBlur = () => {
-      isSpacePressedRef.current = false;
-      setIsSpacePressed(false);
-      setIsPanning(false);
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', handleBlur);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', handleBlur);
-    };
-  }, [handleUndo, handleRedo, handleExecute, handleDuplicateNode, handleCut, handleCopy, handleDeleteNodes, fitToView, selectedNodeIds, currentBoardNodes, updateMultipleNodes, isModelModalOpen, isProjectModalOpen, isAuthModalOpen, isRescueModalOpen, isPasswordModalOpen, handleToggleLockSession, infoModalNode, orphanAssetModal]);
-
-  useEffect(() => {
-    window.addEventListener('paste', handlePaste);
-    return () => window.removeEventListener('paste', handlePaste);
-  }, [handlePaste]);
+    },
+    onPaste: handlePaste,
+  });
 
   const handleCreateProject = async (name: string) => {
     const token = getAccessToken();
@@ -4168,99 +3944,20 @@ const App: React.FC = () => {
   }, [currentBoardNodes]);
 
   // Download & Export Handlers
-  const handleDownloadSingleNode = useCallback(
-    async (node: CanvasNode) => {
-      if (isCurrentBoardLockedRef.current) {
-        showToast('機敏畫布鎖定中，無法下載', 'warning');
-        return;
-      }
-      showToast(`正在準備下載 ${node.type === 'video' ? '影片' : node.type === 'image' ? '圖片' : '文字'}...`);
-      try {
-        const ok = await downloadSingleNode(node);
-        if (ok) {
-          showToast('檔案已開始下載');
-        } else {
-          showToast('無法下載：找不到檔案資源');
-        }
-      } catch (err) {
-        console.error('Download single node error:', err);
-        showToast('下載失敗，請稍後再試');
-      }
-    },
-    [showToast]
-  );
-
-  const handleDownloadSelectedNodes = useCallback(async () => {
-    if (isCurrentBoardLockedRef.current) {
-      showToast('機敏畫布鎖定中，無法下載', 'warning');
-      return;
-    }
-    const selected = currentBoardNodes.filter(n => selectedNodeIds.has(n.id));
-    if (selected.length === 0) return;
-    showToast(`正在準備批次下載 ${selected.length} 個物件...`);
-    try {
-      const { successCount, failCount } = await batchDownloadNodes(selected);
-      if (failCount === 0) {
-        showToast(`已完成下載 ${successCount} 個檔案`);
-      } else {
-        showToast(`下載完成：成功 ${successCount} 個，失敗 ${failCount} 個`);
-      }
-    } catch (err) {
-      console.error('Batch download error:', err);
-      showToast('批次下載發生錯誤');
-    }
-  }, [currentBoardNodes, selectedNodeIds, showToast]);
-
-  const handleExportBoardImage = useCallback(async () => {
-    if (isCurrentBoardLockedRef.current) {
-      showToast('機敏畫布鎖定中，無法匯出', 'warning');
-      return;
-    }
-    if (currentBoardNodes.length === 0) {
-      showToast('目前畫布沒有物件，無法匯出');
-      return;
-    }
-    showToast('正在產生畫布完整圖片 (PNG)...');
-    try {
-      const currentBoard = boards.find(b => b.id === currentBoardId);
-      const boardName = currentBoard?.name || 'Canvas';
-      const ok = await exportBoardToPng(currentBoardNodes, boardName, {
-        projectName: currentProject?.name,
-      });
-      if (ok) {
-        showToast('畫布完整圖片已成功匯出並下載！');
-      } else {
-        showToast('畫布圖片匯出失敗');
-      }
-    } catch (err) {
-      console.error('Export board image error:', err);
-      showToast('匯出畫布圖片時發生錯誤');
-    }
-  }, [currentBoardNodes, boards, currentBoardId, currentProject?.name, showToast]);
-
-  const handleDownloadAllBoardImages = useCallback(async () => {
-    if (isCurrentBoardLockedRef.current) {
-      showToast('機敏畫布鎖定中，無法下載', 'warning');
-      return;
-    }
-    const media = currentBoardNodes.filter(n => n.type === 'image' || n.type === 'video');
-    if (media.length === 0) {
-      showToast('目前畫布沒有媒體檔案可供下載');
-      return;
-    }
-    showToast(`開始下載畫布中的 ${media.length} 個媒體檔案...`);
-    try {
-      const { successCount, failCount } = await batchDownloadNodes(media);
-      if (failCount === 0) {
-        showToast(`已成功下載 ${media.length} 個媒體檔案`);
-      } else {
-        showToast(`下載完成：成功 ${successCount} 個，失敗 ${failCount} 個`);
-      }
-    } catch (err) {
-      console.error('Download all board media error:', err);
-      showToast('下載媒體檔案時發生錯誤');
-    }
-  }, [currentBoardNodes, showToast]);
+  const {
+    handleDownloadSingleNode,
+    handleDownloadSelectedNodes,
+    handleExportBoardImage,
+    handleDownloadAllBoardImages,
+  } = useBoardExport({
+    currentBoardNodes,
+    selectedNodeIds,
+    boards,
+    currentBoardId,
+    currentProject,
+    isCurrentBoardLockedRef,
+    showToast,
+  });
 
   // Async rescue work belongs to the exact unlocked board/session that started it.
   // A lock followed by an unlock must not revive results or dialogs from the old session.
@@ -4511,207 +4208,22 @@ const App: React.FC = () => {
         {/* Canvas Background Grid */}
         <div className="absolute inset-0 bg-gray-950 bg-[linear-gradient(to_right,#37415125_1px,transparent_1px),linear-gradient(to_bottom,#37415125_1px,transparent_1px)] bg-[size:20px_20px]" />
 
-        {/* Project Switching / Loading Overlay */}
-        {isLoadingProjectData && currentProject && (
-          <div
-            data-canvas-overlay="true"
-            onPointerDown={e => e.stopPropagation()}
-            onPointerUp={e => e.stopPropagation()}
-            onDoubleClick={e => e.stopPropagation()}
-            onContextMenu={e => e.stopPropagation()}
-            className="absolute inset-0 z-40 bg-gray-950/75 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto"
-          >
-            <div className="max-w-md w-full bg-gray-900/95 border border-gray-700/80 rounded-3xl p-7 shadow-2xl flex flex-col items-center text-center gap-4">
-              <div className="relative">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600/30 to-indigo-600/30 border border-blue-500/40 flex items-center justify-center text-blue-400 shadow-inner">
-                  <Folder className="w-8 h-8 text-blue-400" />
-                </div>
-                <div className="absolute -bottom-1 -right-1 p-1.5 bg-gray-900 rounded-full border border-gray-700 shadow-md">
-                  <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[11px] font-semibold text-blue-400 uppercase tracking-widest font-mono">
-                  切換專案畫布
-                </div>
-                <h3 className="text-lg font-bold text-white mt-1 truncate max-w-[320px]">
-                  {currentProject.name}
-                </h3>
-                <p className="text-xs text-gray-400 mt-2 leading-relaxed">
-                  正在從 Google Drive 與 Google Sheet 同步畫布節點、分頁與最新排版...
-                </p>
-              </div>
-
-              <div className="w-full bg-gray-800/80 rounded-full h-1.5 overflow-hidden my-1">
-                <div className="bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-500 h-full w-full animate-indeterminate rounded-full" />
-              </div>
-
-              <div className="flex items-center gap-2 text-xs text-gray-400">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>載入完成後即可安全編輯，請稍候</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Initial Connecting to Google Drive Overlay */}
-        {isLoadingProjects && !currentProject && (
-          <div
-            data-canvas-overlay="true"
-            onPointerDown={e => e.stopPropagation()}
-            onPointerUp={e => e.stopPropagation()}
-            onDoubleClick={e => e.stopPropagation()}
-            onContextMenu={e => e.stopPropagation()}
-            className="absolute inset-0 z-40 bg-gray-950/75 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto"
-          >
-            <div className="max-w-md w-full bg-gray-900/95 border border-gray-700/80 rounded-3xl p-7 shadow-2xl flex flex-col items-center text-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shadow-inner">
-                <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
-              </div>
-
-              <div>
-                <div className="text-[11px] font-semibold text-indigo-400 uppercase tracking-widest font-mono">
-                  Google Drive 連線
-                </div>
-                <h3 className="text-lg font-bold text-white mt-1">
-                  正在讀取專案列表
-                </h3>
-                <p className="text-xs text-gray-400 mt-2 leading-relaxed">
-                  正在掃描 Google Drive 中的專案資料夾與 Google Sheet 試算表...
-                </p>
-              </div>
-
-              <div className="w-full bg-gray-800/80 rounded-full h-1.5 overflow-hidden my-1">
-                <div className="bg-gradient-to-r from-indigo-500 to-purple-500 h-full w-full animate-indeterminate rounded-full" />
-              </div>
-
-              <div className="flex items-center gap-2 text-xs text-gray-400">
-                <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
-                <span>初始化畫布環境中，請稍候...</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Project Load Error / Session Expired Overlay */}
-        {projectDataError && !isLoadingProjectData && (() => {
-          const isAuthErr = Boolean(
-            user?.isExpired ||
-            /401|UNAUTHENTICATED|invalid authentication credentials|Invalid Credentials|OAuth 2|AUTH_EXPIRED/i.test(projectDataError)
-          );
-          return (
-            <div
-              data-canvas-overlay="true"
-              onPointerDown={e => e.stopPropagation()}
-              onPointerUp={e => e.stopPropagation()}
-              onDoubleClick={e => e.stopPropagation()}
-              onContextMenu={e => e.stopPropagation()}
-              className="absolute inset-0 z-40 bg-gray-950/80 backdrop-blur-md flex flex-col items-center justify-center p-6 animate-fadeIn select-none pointer-events-auto"
-            >
-              <div
-                className={`max-w-xs w-full bg-gray-900/95 rounded-3xl p-6 shadow-2xl flex flex-col items-center text-center gap-4 border ${
-                  isAuthErr ? 'border-gray-700/80' : 'border-red-500/40'
-                }`}
-              >
-                <div
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${
-                    isAuthErr
-                      ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
-                      : 'bg-red-500/15 border-red-500/30 text-red-400'
-                  }`}
-                >
-                  {isAuthErr ? <LogIn className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}
-                </div>
-
-                <div className="space-y-1">
-                  <h3 className="text-base font-bold text-white">
-                    {isAuthErr ? '登入已過期' : '載入畫布失敗'}
-                  </h3>
-                  <p className="text-xs text-gray-400 truncate max-w-[240px]">
-                    {isAuthErr
-                      ? (user?.email || '請重新連線 Google 帳號')
-                      : '網路異常或無法存取專案，請重試'}
-                  </p>
-                </div>
-
-                <div className="flex flex-col items-center justify-center gap-2 w-full mt-1">
-                  {isAuthErr ? (
-                    <>
-                      <button
-                        onClick={handleReconnectFromCanvas}
-                        disabled={isReconnecting}
-                        className="w-full px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-semibold shadow-lg shadow-amber-600/25 flex items-center justify-center gap-2 transition-colors active:scale-95 cursor-pointer"
-                      >
-                        {isReconnecting ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <LogIn className="w-4 h-4" />
-                        )}
-                        <span>{isReconnecting ? '連線中...' : '重新連線'}</span>
-                      </button>
-
-                      {reconnectError && (
-                        <p className="text-[11px] text-amber-300/90 leading-snug">{reconnectError}</p>
-                      )}
-
-                      <div className="flex items-center justify-center gap-2 w-full">
-                        <button
-                          type="button"
-                          onClick={handleRedirectReconnect}
-                          className="flex-1 px-3 py-2 rounded-xl bg-gray-800/80 hover:bg-gray-800 text-gray-300 text-xs font-medium border border-gray-700/80 transition-colors cursor-pointer"
-                        >
-                          跳轉登入
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setIsAuthModalOpen(true)}
-                          className="flex-1 px-3 py-2 rounded-xl bg-gray-800/80 hover:bg-gray-800 text-gray-300 text-xs font-medium border border-gray-700/80 transition-colors cursor-pointer"
-                        >
-                          帳號設定
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <button
-                      onClick={handleRetryLoadProject}
-                      className="w-full px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-colors active:scale-95 cursor-pointer"
-                    >
-                      <RotateCw className="w-4 h-4" />
-                      <span>重新載入</span>
-                    </button>
-                  )}
-
-                  {projects.length > 1 && (
-                    <button
-                      onClick={() => setIsProjectModalOpen(true)}
-                      className="w-full px-4 py-2 rounded-xl bg-gray-800/80 hover:bg-gray-800 text-gray-300 text-xs font-medium border border-gray-700/80 transition-colors cursor-pointer"
-                    >
-                      切換其他專案
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* Drag Over Overlay Indicator */}
-        {isDraggingFileOver && (
-          <div className="absolute inset-4 z-40 bg-blue-600/15 backdrop-blur-[2px] border-3 border-dashed border-blue-400 rounded-3xl flex flex-col items-center justify-center gap-3 pointer-events-none animate-pulse shadow-2xl">
-            <div className="p-4 bg-gray-900/90 border border-blue-500/50 text-white rounded-2xl shadow-2xl flex items-center gap-3.5">
-              <div className="p-3 bg-blue-600/30 rounded-xl text-blue-400 border border-blue-500/40">
-                <UploadCloud className="w-8 h-8" />
-              </div>
-              <div>
-                <div className="font-bold text-sm text-white">放開以將圖片新增至目前畫布</div>
-                <div className="text-xs text-blue-300 font-mono mt-0.5">
-                  支援 PNG, JPG, WEBP, GIF 等格式拖放放置
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        <CanvasStateOverlays
+          isLoadingProjectData={isLoadingProjectData}
+          isLoadingProjects={isLoadingProjects}
+          currentProject={currentProject}
+          projectsCount={projects.length}
+          projectDataError={projectDataError}
+          user={user}
+          isReconnecting={isReconnecting}
+          reconnectError={reconnectError}
+          isDraggingFileOver={isDraggingFileOver}
+          onReconnect={handleReconnectFromCanvas}
+          onRedirectReconnect={handleRedirectReconnect}
+          onOpenAuthSettings={() => setIsAuthModalOpen(true)}
+          onRetryLoadProject={handleRetryLoadProject}
+          onOpenProjectModal={() => setIsProjectModalOpen(true)}
+        />
 
         {/* Nodes Layer (Viewport-culled automatically for large boards) */}
         <div
@@ -4820,8 +4332,8 @@ const App: React.FC = () => {
           toast={toast}
           rescueCount={!isRescueLocked && !isProjectBusy && !isRescueModalOpen && !isRescueBannerDismissed ? rescuableAssets.length : 0}
           isBoardEmpty={currentBoardNodes.length === 0}
-          hasAppUpdate={Boolean(pendingAppUpdateBuildId)}
-          onApplyAppUpdate={() => { void performManualAppUpdate(); }}
+          hasAppUpdate={hasAppUpdate}
+          onApplyAppUpdate={applyAppUpdate}
           onDismissError={() => setError(null)}
           onRescue={() => { if (!isRescueLockedRef.current) setIsRescueModalOpen(true); }}
           onDismissRescue={() => setIsRescueBannerDismissed(true)}

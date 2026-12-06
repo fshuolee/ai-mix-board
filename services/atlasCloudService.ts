@@ -5,32 +5,24 @@ import { blobToBase64 } from '../utils/canvasUtils';
 import { getAccessToken } from './googleAuthService';
 import { parseRawPayload, findClosestAspectRatio } from './modelParamsService';
 import { getModelById } from './modelsConfig';
+import {
+  getDefaultCorsProxy,
+  resolveCorsProxyUrl,
+  getCorsProxy,
+  setCustomCorsProxy,
+  fetchImageBlob,
+} from './corsProxyService';
+
+export {
+  getDefaultCorsProxy,
+  resolveCorsProxyUrl,
+  getCorsProxy,
+  setCustomCorsProxy,
+  fetchImageBlob,
+};
 
 const STORAGE_KEY_ATLAS_API_KEY = 'ai_mix_board_atlascloud_api_key';
 const STORAGE_KEY_CACHED_ATLAS_MODELS = 'ai_mix_board_cached_atlas_models';
-
-const STORAGE_KEY_CORS_PROXY = 'ai_mix_board_cors_proxy';
-const DEFAULT_CORS_PROXY_URL = 'https://soft-poetry-46b6.farlasonao.workers.dev/?url=';
-
-export function getDefaultCorsProxy(): string {
-  const envValue =
-    (typeof process !== 'undefined' && (process.env as any)?.VITE_CORS_PROXY_URL) ||
-    (typeof import.meta !== 'undefined' && (import.meta as any)?.env?.VITE_CORS_PROXY_URL) ||
-    '';
-
-  return (envValue || DEFAULT_CORS_PROXY_URL).trim();
-}
-
-export function resolveCorsProxyUrl(targetUrl?: string): string | null {
-  const configured = getCorsProxy();
-  if (!configured) return null;
-
-  const base = configured.trim().replace(/[?&]url=.*$/i, '').replace(/[?&]$/, '');
-  if (!targetUrl) return base || null;
-
-  const separator = base.includes('?') ? '&' : '?';
-  return `${base}${separator}url=${encodeURIComponent(targetUrl)}`;
-}
 
 export function getAtlasCloudApiKey(): string {
   if (typeof localStorage !== 'undefined') {
@@ -50,24 +42,6 @@ export function setCustomAtlasCloudApiKey(key: string): void {
       localStorage.setItem(STORAGE_KEY_ATLAS_API_KEY, key.trim());
     } else {
       localStorage.removeItem(STORAGE_KEY_ATLAS_API_KEY);
-    }
-  }
-}
-
-export function getCorsProxy(): string {
-  if (typeof localStorage !== 'undefined') {
-    const stored = localStorage.getItem(STORAGE_KEY_CORS_PROXY);
-    if (stored && stored.trim()) return stored.trim();
-  }
-  return getDefaultCorsProxy();
-}
-
-export function setCustomCorsProxy(proxyUrl: string): void {
-  if (typeof localStorage !== 'undefined') {
-    if (proxyUrl && proxyUrl.trim()) {
-      localStorage.setItem(STORAGE_KEY_CORS_PROXY, proxyUrl.trim());
-    } else {
-      localStorage.removeItem(STORAGE_KEY_CORS_PROXY);
     }
   }
 }
@@ -808,77 +782,6 @@ export async function uploadMediaToAtlas(blob?: Blob | null, apiKey?: string): P
   } catch (e) {
     console.warn('Failed to upload media to Atlas Cloud:', e);
   }
-  return null;
-}
-
-/**
- * Safely fetches an image blob from a URL (handles data URIs, direct fetch, and Vite dev server proxy for CORS-restricted hosts like Aliyun OSS)
- */
-export async function fetchImageBlob(targetUrl: string): Promise<Blob | null> {
-  if (targetUrl.startsWith('data:')) {
-    try {
-      const res = await fetch(targetUrl);
-      return await res.blob();
-    } catch {
-      return null;
-    }
-  }
-
-  // 1. Try direct fetch first
-  try {
-    const directRes = await fetch(targetUrl);
-    if (directRes.ok) {
-      return await directRes.blob();
-    }
-  } catch (directErr) {
-    // Direct fetch failed (likely CORS on OSS bucket) - proceed to dev proxy
-  }
-
-  // 2. Try proxy endpoint (Vite dev server /api/proxy-image)
-  try {
-    const proxyUrl = `/api/proxy-image?url=${encodeURIComponent(targetUrl)}`;
-    const proxyRes = await fetch(proxyUrl);
-    if (proxyRes.ok) {
-      return await proxyRes.blob();
-    }
-  } catch (proxyErr) {
-    // Dev proxy failed or on production GitHub Pages (404)
-  }
-
-  // 3. Try custom or env-configured CORS proxy
-  const customProxyUrl = resolveCorsProxyUrl(targetUrl);
-  if (customProxyUrl) {
-    try {
-      const res = await fetch(customProxyUrl);
-      if (res.ok) {
-        return await res.blob();
-      }
-    } catch (customErr) {
-      console.warn('Custom CORS proxy fetch failed:', customErr);
-    }
-  }
-
-  // 4. Try public CORS proxies as automatic fallback (corsproxy.io, allorigins)
-  const publicProxies = [
-    (url: string) => `https://corsproxy.io/?${encodeURIComponent(url)}`,
-    (url: string) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-  ];
-
-  for (const proxyFn of publicProxies) {
-    try {
-      const pUrl = proxyFn(targetUrl);
-      const res = await fetch(pUrl);
-      if (res.ok) {
-        const blob = await res.blob();
-        if (blob && blob.size > 0) {
-          return blob;
-        }
-      }
-    } catch {
-      // Continue to next proxy
-    }
-  }
-
   return null;
 }
 
