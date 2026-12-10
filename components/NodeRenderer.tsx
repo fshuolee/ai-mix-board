@@ -8,6 +8,8 @@ import { fetchImageBlob } from '../services/atlasCloudService';
 import { loadNodeImage } from '../services/imageInputService';
 import { hasImageEdits, renderEditedImage } from '../utils/imageEditing';
 import { CANVAS_NODE_Z } from '../utils/zIndex';
+import { NodeFloatingToolbar } from './NodeFloatingToolbar';
+import { NodeResizeHandles, type ResizeDirection } from './NodeResizeHandles';
 
 const LazyImageEditorModal = React.lazy(() =>
   import('./ImageEditorModal').then(m => ({ default: m.ImageEditorModal }))
@@ -353,8 +355,6 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
   const handleTextBlur = () => {
     setIsEditing(false);
   };
-
-  type ResizeDirection = 'se' | 's' | 'e' | 'sw' | 'w' | 'ne' | 'n' | 'nw';
 
   const startResize = (e: React.PointerEvent, dir: ResizeDirection) => {
     if (isSpacePressed) return;
@@ -942,165 +942,27 @@ const NodeRenderer: React.FC<NodeRendererProps> = ({
 
       {/* Floating Action Menu when Single Node Selected - Inverse scaled so it stays 100% constant size */}
       {isSelected && !isMultiSelecting && node.status !== 'generating' && node.status !== 'error' && (
-        <div
-          className="absolute -top-3 left-0 flex items-center gap-0.5 bg-gray-900/95 backdrop-blur-md border border-gray-700/80 p-1 rounded-xl shadow-2xl z-30 pointer-events-auto"
-          style={{
-            transform: `translateY(-100%) scale(${1 / zoom})`,
-            transformOrigin: 'bottom left',
-          }}
-          onPointerDown={e => e.stopPropagation()}
-        >
-          {isMedia && onOpenMediaViewer && !isLocked && (
-            <button
-              type="button"
-              onClick={() => onOpenMediaViewer(node)}
-              className="p-2 sm:p-1.5 text-gray-300 hover:text-indigo-300 hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
-              title="全螢幕純看圖"
-              aria-label="全螢幕純看圖"
-            >
-              <Maximize2 className="w-3.5 h-3.5 text-indigo-400" />
-            </button>
-          )}
-
-          {node.type === 'text' && !isLocked && (
-            <button
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => setIsEditing(prev => !prev)}
-              className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
-                isEditing
-                  ? 'bg-blue-600 text-white'
-                  : 'text-gray-300 hover:text-amber-300 hover:bg-gray-800'
-              }`}
-              title={isEditing ? '完成文字編輯' : '編輯文字提示詞'}
-              aria-label={isEditing ? '完成文字編輯' : '編輯文字提示詞'}
-            >
-              <Pencil className="w-3.5 h-3.5 text-amber-400" />
-            </button>
-          )}
-
-          {node.type === 'image' && imageUrl && !isLocked && (
-            <button
-              onClick={() => setIsImageEditorOpen(true)}
-              className="p-2 sm:p-1.5 text-gray-300 hover:text-amber-300 hover:bg-gray-800 rounded-lg transition-colors"
-              title="編輯圖片（標記／裁切／去背）"
-              aria-label="編輯圖片"
-            >
-              <Pencil className="w-3.5 h-3.5 text-amber-400" />
-            </button>
-          )}
-
-          {onShowInfo && (
-            <button
-              onClick={() => onShowInfo(node)}
-              className="p-2 sm:p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
-              title="檢視節點詳細資訊 (Info)"
-            >
-              <Info className="w-3.5 h-3.5 text-blue-400" />
-            </button>
-          )}
-
-          {onDownloadNode && (
-            <button
-              onClick={() => onDownloadNode(node)}
-              className="p-2 sm:p-1.5 text-gray-300 hover:text-emerald-300 hover:bg-gray-800 rounded-lg transition-colors"
-              title={node.type === 'video' ? '下載影片檔案 (.mp4)' : node.type === 'image' ? '下載原始圖片' : '下載文字內容 (.txt)'}
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-400" />
-            </button>
-          )}
-
-          {node.type === 'image' && onCopyNode && (
-            <button
-              onClick={() => onCopyNode(node)}
-              className="p-2 sm:p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
-              title="複製圖片到剪貼簿"
-              aria-label="複製圖片到剪貼簿"
-            >
-              <ClipboardCopy className="w-3.5 h-3.5 text-blue-400" />
-            </button>
-          )}
-
-          {onDuplicateNode && (
-            <button
-              onClick={() => onDuplicateNode(node)}
-              className="p-2 sm:p-1.5 text-gray-300 hover:text-blue-300 hover:bg-gray-800 rounded-lg transition-colors"
-              title="在畫布上製作複本"
-            >
-              <Copy className="w-3.5 h-3.5 text-blue-400" />
-            </button>
-          )}
-
-          {mediaNode?.driveViewLink && (
-            <a
-              href={mediaNode.driveViewLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="p-2 sm:p-1.5 text-gray-300 hover:text-emerald-400 hover:bg-gray-800 rounded-lg transition-colors"
-              title="在 Google Drive 開啟此檔案"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
-            </a>
-          )}
-
-          {onDeleteNode && (
-            <button
-              onClick={() => onDeleteNode(node.id)}
-              className="p-2 sm:p-1.5 text-gray-400 hover:text-red-400 hover:bg-gray-800 rounded-lg transition-colors"
-              title="刪除節點 (Delete)"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
+        <NodeFloatingToolbar
+          node={node}
+          zoom={zoom}
+          isMedia={isMedia}
+          isLocked={isLocked}
+          isEditing={isEditing}
+          hasImageUrl={Boolean(imageUrl)}
+          onToggleTextEdit={() => setIsEditing(prev => !prev)}
+          onOpenImageEditor={() => setIsImageEditorOpen(true)}
+          onOpenMediaViewer={onOpenMediaViewer}
+          onShowInfo={onShowInfo}
+          onDownloadNode={onDownloadNode}
+          onCopyNode={onCopyNode}
+          onDuplicateNode={onDuplicateNode}
+          onDeleteNode={onDeleteNode}
+        />
       )}
 
       {/* Seamless Frame Resize Zones (Larger corner hit targets for touch) */}
       {node.status !== 'generating' && !isEditing && (
-        <>
-          {/* 4 Corners */}
-          <div
-            className="absolute -bottom-2.5 -right-2.5 w-6 h-6 sm:-bottom-1.5 sm:-right-1.5 sm:w-4 sm:h-4 cursor-nwse-resize z-20 flex items-center justify-center"
-            onPointerDown={e => startResize(e, 'se')}
-          >
-            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
-          </div>
-          <div
-            className="absolute -bottom-2.5 -left-2.5 w-6 h-6 sm:-bottom-1.5 sm:-left-1.5 sm:w-4 sm:h-4 cursor-nesw-resize z-20 flex items-center justify-center"
-            onPointerDown={e => startResize(e, 'sw')}
-          >
-            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
-          </div>
-          <div
-            className="absolute -top-2.5 -right-2.5 w-6 h-6 sm:-top-1.5 sm:-right-1.5 sm:w-4 sm:h-4 cursor-nesw-resize z-20 flex items-center justify-center"
-            onPointerDown={e => startResize(e, 'ne')}
-          >
-            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
-          </div>
-          <div
-            className="absolute -top-2.5 -left-2.5 w-6 h-6 sm:-top-1.5 sm:-left-1.5 sm:w-4 sm:h-4 cursor-nwse-resize z-20 flex items-center justify-center"
-            onPointerDown={e => startResize(e, 'nw')}
-          >
-            {isSelected && <span className="w-2.5 h-2.5 sm:hidden rounded-full bg-blue-500 ring-2 ring-gray-950 shadow" />}
-          </div>
-
-          {/* 4 Edges */}
-          <div
-            className="absolute top-2.5 bottom-2.5 -right-1 w-2.5 cursor-ew-resize z-20"
-            onPointerDown={e => startResize(e, 'e')}
-          />
-          <div
-            className="absolute top-2.5 bottom-2.5 -left-1 w-2.5 cursor-ew-resize z-20"
-            onPointerDown={e => startResize(e, 'w')}
-          />
-          <div
-            className="absolute -bottom-1 left-2.5 right-2.5 h-2.5 cursor-ns-resize z-20"
-            onPointerDown={e => startResize(e, 's')}
-          />
-          <div
-            className="absolute -top-1 left-2.5 right-2.5 h-2.5 cursor-ns-resize z-20"
-            onPointerDown={e => startResize(e, 'n')}
-          />
-        </>
+        <NodeResizeHandles isSelected={isSelected} onStartResize={startResize} />
       )}
     </div>
   );
