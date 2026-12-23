@@ -38,6 +38,7 @@ import {
   isLocalEnvironment,
 } from '../services/googleAuthService';
 import { getEffectiveApiKey, setCustomApiKey } from '../services/geminiService';
+import { fetchModelsFromApi } from '../services/modelsConfig';
 import {
   getEffectiveAtlasCloudApiKey,
   setCustomAtlasCloudApiKey,
@@ -179,6 +180,7 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
       setCustomApiKey(restored.geminiApiKey);
       setCustomAtlasCloudApiKey(restored.atlasApiKey);
       setCustomCorsProxy(restored.corsProxy);
+      void fetchModelsFromApi(restored.geminiApiKey || undefined);
       setVaultPassphrase('');
       const count = [restored.geminiApiKey, restored.atlasApiKey].filter(Boolean).length;
       setVaultStatus({ ok: true, text: `已解密並還原 ${count} 組金鑰` });
@@ -198,6 +200,7 @@ const AuthSettingsModal: React.FC<AuthSettingsModalProps> = ({
     setCustomAtlasCloudApiKey(atlasApiKey);
     setCustomCorsProxy(corsProxy);
     setCustomClientId(clientId);
+    void fetchModelsFromApi(apiKey || undefined);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2000);
     onAuthChange();

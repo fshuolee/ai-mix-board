@@ -489,19 +489,33 @@ export async function fetchModelsFromApi(customApiKey?: string): Promise<ModelIn
   const geminiApiKey = customApiKey || getStoredApiKey();
 
   const [geminiResult, atlasResult] = await Promise.allSettled([
-    // 1. Google Gemini models
+    // 1. Google Gemini models (paginate through all pages so newer models past the first 50 are never truncated)
     (async (): Promise<ModelInfo[]> => {
       if (!geminiApiKey) return [];
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${geminiApiKey}`);
-      if (!res.ok) {
-        const errorText = await res.text();
-        console.warn(`Failed to fetch models from Gemini API (${res.status}):`, errorText);
-        return [];
-      }
-      const data = await res.json();
-      if (!data.models || !Array.isArray(data.models)) return [];
+      const allRawModels: RawApiModelInfo[] = [];
+      let pageToken = '';
+      let safetyPages = 0;
 
-      const validGenerative = (data.models as RawApiModelInfo[]).filter(m => {
+      do {
+        const params = new URLSearchParams({ key: geminiApiKey, pageSize: '1000' });
+        if (pageToken) params.set('pageToken', pageToken);
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?${params.toString()}`);
+        if (!res.ok) {
+          const errorText = await res.text();
+          console.warn(`Failed to fetch models from Gemini API (${res.status}):`, errorText);
+          break;
+        }
+        const data = await res.json();
+        if (Array.isArray(data.models)) {
+          allRawModels.push(...(data.models as RawApiModelInfo[]));
+        }
+        pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
+        safetyPages++;
+      } while (pageToken && safetyPages < 10);
+
+      if (allRawModels.length === 0) return [];
+
+      const validGenerative = allRawModels.filter(m => {
         const methods = m.supportedGenerationMethods || [];
         return (
           methods.includes('generateContent') ||
@@ -640,10 +654,32 @@ export function migrateOldModelId(modelId?: string): string {
   return cleanId;
 }
 
-// Automatically trigger background fetch on load if in browser
+const MODEL_REFRESH_TTL_MS = 6 * 60 * 60 * 1000; // Auto-refresh catalog every 6 hours for long-lived tabs
+
+export function refreshModelsIfStale(force = false): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const lastSync = Number(localStorage.getItem(STORAGE_KEY_MODELS_TIME) || '0');
+    if (force || !lastSync || Date.now() - lastSync > MODEL_REFRESH_TTL_MS) {
+      fetchModelsFromApi().catch(() => {});
+    }
+  } catch {
+    fetchModelsFromApi().catch(() => {});
+  }
+}
+
+// Automatically trigger background fetch on load & whenever a long-lived tab returns after 6h
 if (typeof window !== 'undefined') {
   setTimeout(() => {
     fetchModelsFromApi().catch(() => {});
   }, 300);
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refreshModelsIfStale(false);
+      }
+    });
+  }
 }
 

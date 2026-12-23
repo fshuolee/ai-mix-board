@@ -789,72 +789,96 @@ export async function uploadMediaToAtlas(blob?: Blob | null, apiKey?: string): P
  * Parses Atlas Cloud raw API model object into ModelInfo
  */
 export function parseAtlasCloudModel(raw: any): ModelInfo {
-  const id = raw.id || raw.name;
-  const name = raw.name || id;
+  const id = String(raw.model || raw.id || raw.name || '').trim();
+  const name = String(raw.displayName || raw.name || id).trim();
+  const idLower = id.toLowerCase();
 
+  const rawType = typeof raw.type === 'string' ? raw.type.toLowerCase() : '';
+  const rawCats: string[] = Array.isArray(raw.categories)
+    ? raw.categories.map((c: any) => String(c).toUpperCase())
+    : [];
+  const rawTags: string[] = Array.isArray(raw.tags)
+    ? raw.tags.map((t: any) => String(t).toUpperCase())
+    : [];
   const inputMods: string[] = Array.isArray(raw.input_modalities) ? raw.input_modalities : [];
   const outputMods: string[] = Array.isArray(raw.output_modalities) ? raw.output_modalities : [];
 
+  const isAudioOnly = rawType === 'audio' && !rawCats.some(c => c.includes('VIDEO') || c.includes('IMAGE'));
+
   const isVideo =
-    id.toLowerCase().includes('video') ||
-    id.toLowerCase().includes('image-to-video') ||
-    id.toLowerCase().includes('text-to-video') ||
-    id.toLowerCase().includes('seedance') ||
-    id.toLowerCase().includes('h3-fast') ||
-    outputMods.includes('video');
+    !isAudioOnly &&
+    (rawType === 'video' ||
+      rawCats.some(c => c.includes('VIDEO')) ||
+      idLower.includes('video') ||
+      idLower.includes('image-to-video') ||
+      idLower.includes('text-to-video') ||
+      idLower.includes('seedance') ||
+      idLower.includes('h3-fast') ||
+      outputMods.includes('video'));
 
   const supportsVideoOutput = isVideo;
 
   const isImageEdit =
-    id.toLowerCase().includes('edit') ||
-    id.toLowerCase().includes('image-edit') ||
-    id.toLowerCase().includes('inpainting');
+    rawCats.includes('IMAGE-TO-IMAGE') ||
+    idLower.includes('edit') ||
+    idLower.includes('image-edit') ||
+    idLower.includes('inpainting');
 
   const supportsImageOutput =
     !supportsVideoOutput &&
-    (outputMods.includes('image') ||
+    !isAudioOnly &&
+    (rawType === 'image' ||
+      rawCats.some(c => c.includes('IMAGE')) ||
+      outputMods.includes('image') ||
       isImageEdit ||
-      id.toLowerCase().includes('image') ||
-      id.toLowerCase().includes('flux') ||
-      id.toLowerCase().includes('dream') ||
-      id.toLowerCase().includes('kling') ||
-      id.toLowerCase().includes('sd') ||
-      id.toLowerCase().includes('diffusion') ||
-      id.toLowerCase().includes('ideogram'));
+      idLower.includes('image') ||
+      idLower.includes('flux') ||
+      idLower.includes('dream') ||
+      idLower.includes('kling') ||
+      idLower.includes('sd') ||
+      idLower.includes('diffusion') ||
+      idLower.includes('ideogram'));
 
   const supportsImageInput =
     inputMods.includes('image') ||
+    rawCats.includes('IMAGE-TO-IMAGE') ||
+    rawCats.includes('IMAGE-TO-VIDEO') ||
     supportsVideoOutput ||
     isImageEdit ||
-    id.toLowerCase().includes('vision') ||
-    id.toLowerCase().includes('vl') ||
-    id.toLowerCase().includes('gemini') ||
-    id.toLowerCase().includes('omni') ||
-    id.toLowerCase().includes('4o') ||
-    id.toLowerCase().includes('claude');
+    idLower.includes('vision') ||
+    idLower.includes('vl') ||
+    idLower.includes('gemini') ||
+    idLower.includes('omni') ||
+    idLower.includes('4o') ||
+    idLower.includes('claude');
 
   const isFast =
-    id.toLowerCase().includes('flash') ||
-    id.toLowerCase().includes('mini') ||
-    id.toLowerCase().includes('lite') ||
-    id.toLowerCase().includes('turbo') ||
-    id.toLowerCase().includes('schnell');
+    idLower.includes('flash') ||
+    idLower.includes('mini') ||
+    idLower.includes('lite') ||
+    idLower.includes('turbo') ||
+    idLower.includes('highspeed') ||
+    idLower.includes('schnell');
 
   const isPro =
-    id.toLowerCase().includes('pro') ||
-    id.toLowerCase().includes('opus') ||
-    id.toLowerCase().includes('plus') ||
-    id.toLowerCase().includes('max') ||
-    id.toLowerCase().includes('235b') ||
-    id.toLowerCase().includes('72b');
+    idLower.includes('pro') ||
+    idLower.includes('opus') ||
+    idLower.includes('plus') ||
+    idLower.includes('max') ||
+    idLower.includes('235b') ||
+    idLower.includes('72b');
 
   const thinking =
     raw.supported_features?.includes('reasoning') ||
-    id.toLowerCase().includes('thinking') ||
-    id.toLowerCase().includes('reason') ||
-    id.toLowerCase().includes('r1');
+    idLower.includes('thinking') ||
+    idLower.includes('reason') ||
+    idLower.includes('r1');
+
+  const isNew = rawTags.includes('NEW');
+  const priority = typeof raw.priority === 'number' ? raw.priority : 0;
 
   const isRecommended =
+    priority >= 90000 ||
     id.includes('qwen-image') ||
     id.includes('h3-fast') ||
     id.includes('wan-3.0') ||
@@ -878,13 +902,13 @@ export function parseAtlasCloudModel(raw: any): ModelInfo {
     category = 'fast';
   }
 
-  let badge = 'Atlas Cloud';
+  let badge = isNew ? 'NEW' : 'Atlas Cloud';
   if (supportsVideoOutput) {
-    badge = 'Atlas 影片生成';
+    badge = isNew ? 'NEW 影片' : 'Atlas 影片生成';
   } else if (isImageEdit) {
-    badge = 'Atlas 圖像編輯';
+    badge = isNew ? 'NEW 修圖' : 'Atlas 圖像編輯';
   } else if (supportsImageOutput) {
-    badge = 'Atlas 影像生成';
+    badge = isNew ? 'NEW 生圖' : 'Atlas 影像生成';
   } else if (thinking) {
     badge = 'Atlas 深度思考';
   } else if (isPro) {
@@ -893,10 +917,13 @@ export function parseAtlasCloudModel(raw: any): ModelInfo {
     badge = 'Atlas 極速';
   }
 
-  const contextK = raw.context_length
-    ? raw.context_length >= 1000000
-      ? `${(raw.context_length / 1000000).toFixed(0)}M`
-      : `${Math.round(raw.context_length / 1000)}K`
+  const contextLength = raw.contextLength || raw.context_length;
+  const maxOutputLength = raw.maxCompletionTokens || raw.max_output_length;
+
+  const contextK = contextLength
+    ? contextLength >= 1000000
+      ? `${(contextLength / 1000000).toFixed(0)}M`
+      : `${Math.round(contextLength / 1000)}K`
     : '';
 
   const tag = contextK
@@ -914,12 +941,12 @@ export function parseAtlasCloudModel(raw: any): ModelInfo {
     name,
     category,
     provider: 'atlascloud',
-    description: raw.description || `Atlas Cloud AI 模型: ${id}`,
+    description: raw.profile || raw.description || `Atlas Cloud AI 模型: ${id}`,
     capabilities: {
       supportsImageOutput,
       supportsImageInput,
       supportsVideoOutput,
-      supportsText: true,
+      supportsText: !isAudioOnly,
       isFast,
       isPro,
       isRecommended,
@@ -927,65 +954,93 @@ export function parseAtlasCloudModel(raw: any): ModelInfo {
     badge,
     tag,
     apiData: raw,
-    inputTokenLimit: raw.context_length,
-    outputTokenLimit: raw.max_output_length,
+    inputTokenLimit: contextLength,
+    outputTokenLimit: maxOutputLength,
     thinking,
   };
 }
 
 /**
- * Fetch dynamic model catalog from Atlas Cloud API, ensuring all image and video models are preserved and indexed
+ * Fetch full live model catalog from Atlas Cloud (/api/v1/models covers Text, Image, Video & Audio
+ * without requiring an API key; falls back to /v1/models if needed).
  */
 export async function fetchAtlasCloudModels(customApiKey?: string): Promise<ModelInfo[]> {
   const apiKey = (customApiKey || getEffectiveAtlasCloudApiKey()).trim();
 
   try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (apiKey) {
-      headers['Authorization'] = `Bearer ${apiKey}`;
-    }
-
-    const res = await fetch('https://api.atlascloud.ai/v1/models', { headers });
     const dynamicModels: ModelInfo[] = [];
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data && Array.isArray(data.data)) {
-        dynamicModels.push(...data.data.map(parseAtlasCloudModel));
+    // 1. Primary: full live catalog (/api/v1/models includes Text, Image, Video & Audio models)
+    try {
+      const catalogRes = await fetch('https://api.atlascloud.ai/api/v1/models', {
+        cache: 'no-store',
+      });
+      if (catalogRes.ok) {
+        const catalogData = await catalogRes.json();
+        if (catalogData && Array.isArray(catalogData.data)) {
+          for (const raw of catalogData.data) {
+            if (raw && (raw.model || raw.id)) {
+              // Skip audio-only endpoints that the canvas doesn't render yet
+              if (typeof raw.type === 'string' && raw.type.toLowerCase() === 'audio') continue;
+              dynamicModels.push(parseAtlasCloudModel(raw));
+            }
+          }
+        }
+      }
+    } catch (catalogErr) {
+      console.warn('Atlas Cloud /api/v1/models fetch failed, trying /v1/models fallback:', catalogErr);
+    }
+
+    // 2. Fallback: OpenAI-compatible /v1/models (requires API key, mostly LLM endpoints)
+    if (dynamicModels.length === 0 && apiKey) {
+      const res = await fetch('https://api.atlascloud.ai/v1/models', {
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && Array.isArray(data.data)) {
+          dynamicModels.push(...data.data.map(parseAtlasCloudModel));
+        }
       }
     }
 
-    // Merge dedicated video and image models with dynamic models
+    // Merge curated flagship entries with all live dynamic models (live priority preserved)
     const mergedMap = new Map<string, ModelInfo>();
 
     for (const vidModel of ATLAS_VIDEO_MODELS) {
       mergedMap.set(vidModel.id, vidModel);
     }
-
     for (const imgModel of ATLAS_IMAGE_MODELS) {
       if (!mergedMap.has(imgModel.id)) {
         mergedMap.set(imgModel.id, imgModel);
       }
     }
-
     for (const textModel of ATLAS_TEXT_MODELS) {
       if (!mergedMap.has(textModel.id)) {
         mergedMap.set(textModel.id, textModel);
       }
     }
-
     for (const dynModel of dynamicModels) {
-      if (!mergedMap.has(dynModel.id)) {
+      const existing = mergedMap.get(dynModel.id);
+      if (!existing) {
         mergedMap.set(dynModel.id, dynModel);
+      } else if (dynModel.apiData && !existing.apiData) {
+        // Attach live priority/metadata to curated entry while preserving curated Traditional Chinese copy
+        mergedMap.set(dynModel.id, { ...existing, apiData: dynModel.apiData });
       }
     }
 
+    const getPriority = (m: ModelInfo): number =>
+      typeof (m.apiData as any)?.priority === 'number' ? (m.apiData as any).priority : 0;
+
     const sorted = Array.from(mergedMap.values()).sort((a: ModelInfo, b: ModelInfo) => {
-      // Group: recommended first, then video models, then image models, then alphabetical
       if (a.capabilities.isRecommended && !b.capabilities.isRecommended) return -1;
       if (!a.capabilities.isRecommended && b.capabilities.isRecommended) return 1;
+      const pDiff = getPriority(b) - getPriority(a);
+      if (pDiff !== 0) return pDiff;
       if (a.capabilities.supportsVideoOutput && !b.capabilities.supportsVideoOutput) return -1;
       if (!a.capabilities.supportsVideoOutput && b.capabilities.supportsVideoOutput) return 1;
       if (a.capabilities.supportsImageOutput && !b.capabilities.supportsImageOutput) return -1;
