@@ -1,4 +1,4 @@
-import { CanvasNode, ImageNode } from '../types';
+import { CanvasNode, ImageNode, VideoNode } from '../types';
 import { getImage } from './dbService';
 
 export const STORAGE_KEY_DEFAULT_NODE_SIZE = 'ai_mix_board_default_node_size';
@@ -85,7 +85,51 @@ export async function getNaturalImageDimensions(
 }
 
 /**
- * Reset selected nodes to their original image aspect ratio
+ * Inspect natural video dimensions from DOM <video> element or IndexedDB Blob cache
+ */
+export async function getNaturalVideoDimensions(
+  node: VideoNode
+): Promise<{ width: number; height: number } | null> {
+  // 1. Check DOM video element if already loaded
+  const videoEl = document.querySelector(`[data-node-id="${node.id}"] video`) as HTMLVideoElement | null;
+  if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+    return { width: videoEl.videoWidth, height: videoEl.videoHeight };
+  }
+
+  // 2. Otherwise inspect metadata from IndexedDB blob cache
+  const fileId = node.driveFileId || node.content || node.id;
+  try {
+    const blob = await getImage(fileId);
+    if (blob) {
+      return new Promise(resolve => {
+        const url = URL.createObjectURL(blob);
+        const video = document.createElement('video');
+        video.preload = 'metadata';
+        video.muted = true;
+        const finish = (dims: { width: number; height: number } | null) => {
+          video.onloadedmetadata = null;
+          video.onerror = null;
+          URL.revokeObjectURL(url);
+          resolve(dims);
+        };
+        video.onloadedmetadata = () => {
+          finish(
+            video.videoWidth > 0 && video.videoHeight > 0
+              ? { width: video.videoWidth, height: video.videoHeight }
+              : null
+          );
+        };
+        video.onerror = () => finish(null);
+        video.src = url;
+      });
+    }
+  } catch {}
+
+  return null;
+}
+
+/**
+ * Reset selected image/video nodes to their original natural aspect ratio
  */
 export async function resetNodesAspectRatio(
   nodes: CanvasNode[],
@@ -94,8 +138,11 @@ export async function resetNodesAspectRatio(
   const updates: { id: string; updates: Partial<CanvasNode> }[] = [];
 
   for (const node of nodes) {
-    if (node.type === 'image') {
-      const natural = await getNaturalImageDimensions(node as ImageNode);
+    if (node.type === 'image' || node.type === 'video') {
+      const natural =
+        node.type === 'image'
+          ? await getNaturalImageDimensions(node as ImageNode)
+          : await getNaturalVideoDimensions(node as VideoNode);
       if (natural && natural.width > 0 && natural.height > 0) {
         // Keep current width, recalculate height preserving native ratio
         const targetHeight = Math.max(50, Math.round((node.width / natural.width) * natural.height));
@@ -150,8 +197,11 @@ export async function applyOptimalSizeToNodes(
   const updates: { id: string; updates: Partial<CanvasNode> }[] = [];
 
   for (const node of nodes) {
-    if (node.type === 'image') {
-      const natural = await getNaturalImageDimensions(node as ImageNode);
+    if (node.type === 'image' || node.type === 'video') {
+      const natural =
+        node.type === 'image'
+          ? await getNaturalImageDimensions(node as ImageNode)
+          : await getNaturalVideoDimensions(node as VideoNode);
       if (natural && natural.width > 0 && natural.height > 0) {
         // Fit within both width and height bounds preserving aspect ratio
         const fitted = fitDimensions(natural.width, natural.height, defaultSize.width, defaultSize.height, true);
@@ -167,7 +217,7 @@ export async function applyOptimalSizeToNodes(
           updates: { width: fitted.width, height: fitted.height },
         });
       }
-    } else {
+    } else if (node.type === 'text') {
       // Text node standard size, bounded by defaultSize
       updates.push({
         id: node.id,
