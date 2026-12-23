@@ -20,6 +20,7 @@ import {
 } from './utils/canvasUtils';
 import { generateFromNodes } from './services/geminiService';
 import { saveGeneratedImage } from './services/generatedImageService';
+import { runNodeGenerationJob } from './services/generationRunner';
 import { appendImageVariant, applyImageVariant, getImageVariants, selectImageVariant, removeImageVariant, expandImageVariantNodes, mergeSyncedImageAssets } from './utils/imageVariants';
 import { getGenerationSources } from './utils/generationSources';
 import { getImage, storeImage, isDriveFileId } from './services/dbService';
@@ -2403,212 +2404,21 @@ const App: React.FC = () => {
     setActiveJobCount(c => c + 1);
 
     // 5. Run async generation in the background without blocking the user
-    (async () => {
-      try {
-        const result = await generateFromNodes(capturedSelectedNodes, capturedModelId, capturedParams);
-
-        if (result.type === 'video') {
-          if (result.blob) {
-            const newVideoBlob = result.blob;
-            await storeImage(jobId, newVideoBlob);
-
-            let driveFileId = jobId;
-            let driveViewLink: string | undefined;
-
-            // Upload generated video asset to Google Drive project assets folder if connected
-            const activeToken = (await getValidAccessToken()) || getAccessToken() || token;
-            const targetProj = currentProjectRef.current || currentProject;
-            const projFolderId =
-              targetProj?.folderId ||
-              (activeToken && targetProj?.spreadsheetId
-                ? await getFileParentFolderId(activeToken, targetProj.spreadsheetId)
-                : null);
-
-            if (activeToken && projFolderId) {
-              try {
-                const assetsFolderId =
-                  targetProj?.assetsFolderId ||
-                  (await ensureAssetsFolder(activeToken, projFolderId));
-                const uploaded = await uploadAssetToDrive(
-                  activeToken,
-                  assetsFolderId,
-                  newVideoBlob,
-                  `video_gen_${jobId}.mp4`
-                );
-                driveFileId = uploaded.fileId;
-                driveViewLink = uploaded.webViewLink;
-
-                if (driveFileId !== jobId) {
-                  await storeImage(driveFileId, newVideoBlob, undefined, true);
-                  await storeImage(jobId, newVideoBlob, undefined, true);
-                }
-              } catch (uploadErr) {
-                console.warn('Drive upload failed for generated video:', uploadErr);
-              }
-            }
-
-            // Pre-populate memory ObjectURL cache
-            const objectUrl = URL.createObjectURL(newVideoBlob);
-            nodeObjectUrlCache.set(driveFileId, objectUrl);
-            nodeObjectUrlCache.set(jobId, objectUrl);
-
-            updateNodesAndSave(prev => {
-              const exists = prev.some(n => n.id === jobId);
-              if (!exists) return prev;
-              return prev.map(node => {
-                if (node.id !== jobId) return node;
-                return {
-                  ...node,
-                  type: 'video',
-                  width: node.width || 480,
-                  height: node.height || 270,
-                  content: driveFileId,
-                  driveFileId,
-                  originalFileName: `video_${jobId}.mp4`,
-                  driveViewLink,
-                  status: 'idle',
-                  errorMessage: undefined,
-                  updatedAt: Date.now(),
-                };
-              });
-            });
-          } else if (result.url) {
-            const targetUrl = result.url;
-            nodeObjectUrlCache.set(jobId, targetUrl);
-
-            // Immediate update so user sees the video straight away
-            updateNodesAndSave(prev => {
-              const exists = prev.some(n => n.id === jobId);
-              if (!exists) return prev;
-              return prev.map(node => {
-                if (node.id !== jobId) return node;
-                return {
-                  ...node,
-                  type: 'video',
-                  width: node.width || 480,
-                  height: node.height || 270,
-                  content: targetUrl,
-                  driveFileId: undefined,
-                  originalFileName: `video_${jobId}.mp4`,
-                  driveViewLink: targetUrl,
-                  status: 'idle',
-                  errorMessage: undefined,
-                  updatedAt: Date.now(),
-                };
-              });
-            });
-
-            // Asynchronously fetch blob via CORS proxy and upload to Google Drive
-            (async () => {
-              try {
-                const fetchedBlob = await fetchImageBlob(targetUrl);
-                if (!fetchedBlob) return;
-
-                const videoBlob = fetchedBlob.type?.includes('video')
-                  ? fetchedBlob
-                  : new Blob([fetchedBlob], { type: 'video/mp4' });
-
-                await storeImage(jobId, videoBlob);
-                const objectUrl = URL.createObjectURL(videoBlob);
-                nodeObjectUrlCache.set(jobId, objectUrl);
-
-                const activeToken = (await getValidAccessToken()) || getAccessToken() || token;
-                const targetProj = currentProjectRef.current || currentProject;
-                const projFolderId =
-                  targetProj?.folderId ||
-                  (activeToken && targetProj?.spreadsheetId
-                    ? await getFileParentFolderId(activeToken, targetProj.spreadsheetId)
-                    : null);
-
-                let driveFileId = jobId;
-                let driveViewLink = targetUrl;
-
-                if (activeToken && projFolderId) {
-                  const assetsFolderId =
-                    targetProj?.assetsFolderId ||
-                    (await ensureAssetsFolder(activeToken, projFolderId));
-                  const uploaded = await uploadAssetToDrive(
-                    activeToken,
-                    assetsFolderId,
-                    videoBlob,
-                    `video_gen_${jobId}.mp4`
-                  );
-                  driveFileId = uploaded.fileId;
-                  driveViewLink = uploaded.webViewLink || targetUrl;
-
-                  if (driveFileId !== jobId) {
-                    await storeImage(driveFileId, videoBlob, undefined, true);
-                    await storeImage(jobId, videoBlob, undefined, true);
-                    nodeObjectUrlCache.set(driveFileId, objectUrl);
-                  }
-                }
-
-                updateNodesAndSave(prev => {
-                  const exists = prev.some(n => n.id === jobId);
-                  if (!exists) return prev;
-                  return prev.map(node => {
-                    if (node.id !== jobId) return node;
-                    return {
-                      ...node,
-                      type: 'video',
-                      content: driveFileId,
-                      driveFileId: driveFileId !== jobId ? driveFileId : undefined,
-                      driveViewLink,
-                      updatedAt: Date.now(),
-                    };
-                  });
-                });
-              } catch (driveErr) {
-                console.warn('Background video fetch/upload to Drive failed:', driveErr);
-              }
-            })();
-          }
-        } else if (result.type === 'image') {
-          const variant = await saveGeneratedImage(result, placeholderNode as ImageNode, currentProject);
-          updateNodesAndSave(previous => previous.map(node => node.id === jobId && node.type === 'image'
-            ? { ...appendImageVariant(node, variant), updatedAt: Date.now() } : node));
-        } else {
-          // Text output from reasoning model
-          updateNodesAndSave(prev => {
-            const exists = prev.some(n => n.id === jobId);
-            if (!exists) return prev;
-            return prev.map(node => {
-              if (node.id !== jobId) return node;
-              return {
-                ...node,
-                type: 'text',
-                content: result.text,
-                status: 'idle',
-                errorMessage: undefined,
-                updatedAt: Date.now(),
-              };
-            });
-          });
-        }
-      } catch (err: any) {
-        console.error('Generation Error for job:', jobId, err);
-        const errorMsg = err.message || '生成失敗，請檢查 API Key 或選取節點。';
-        updateNodesAndSave(prev => {
-          const exists = prev.some(n => n.id === jobId);
-          if (!exists) return prev;
-          return prev.map(node => {
-            if (node.id !== jobId) return node;
-            return {
-              ...node,
-              status: 'error',
-              errorMessage: errorMsg,
-              generationPrompt: (node as ImageNode).generationPrompt || promptSnippet,
-              generationModel: (node as ImageNode).generationModel || (modelInfo?.name || capturedModelId),
-              generationModelId: (node as ImageNode).generationModelId || capturedModelId,
-              generationSourceIds: (node as ImageNode).generationSourceIds || capturedSelectedNodes.map(n => n.id),
-              updatedAt: Date.now(),
-            };
-          });
-        });
-      } finally {
-        setActiveJobCount(c => Math.max(0, c - 1));
-      }
-    })();
+    void runNodeGenerationJob({
+      mode: 'create',
+      nodeId: jobId,
+      targetNode: placeholderNode,
+      sourceNodes: capturedSelectedNodes,
+      modelId: capturedModelId,
+      modelName: modelInfo?.name || capturedModelId,
+      promptSnippet,
+      params: capturedParams,
+      fallbackToken: token,
+      currentProject,
+      getLatestProject: () => currentProjectRef.current,
+      updateNodesAndSave,
+      onJobDone: () => setActiveJobCount(c => Math.max(0, c - 1)),
+    });
   }, [
     selectedNodeIds,
     currentBoardNodes,
@@ -2761,214 +2571,22 @@ const App: React.FC = () => {
       setActiveJobCount(c => c + 1);
       showToast('已開始重試生成節點...');
 
-      // 4. Run async generation
-      (async () => {
-        const token = getAccessToken();
-        const defaultSize = getDefaultNodeSize();
-
-        try {
-          const retryParams = (targetNode as any)?.generationParams || getModelParams(targetModelId);
-          const result = await generateFromNodes(sourceNodes, targetModelId, retryParams);
-
-          if (result.type === 'video') {
-            if (result.blob) {
-              const newVideoBlob = result.blob;
-              await storeImage(nodeId, newVideoBlob);
-
-              let driveFileId = nodeId;
-              let driveViewLink: string | undefined;
-
-              const activeToken = (await getValidAccessToken()) || getAccessToken() || token;
-              const targetProj = currentProjectRef.current || currentProject;
-              const projFolderId =
-                targetProj?.folderId ||
-                (activeToken && targetProj?.spreadsheetId
-                  ? await getFileParentFolderId(activeToken, targetProj.spreadsheetId)
-                  : null);
-
-              if (activeToken && projFolderId) {
-                try {
-                  const assetsFolderId =
-                    targetProj?.assetsFolderId ||
-                    (await ensureAssetsFolder(activeToken, projFolderId));
-                  const uploaded = await uploadAssetToDrive(
-                    activeToken,
-                    assetsFolderId,
-                    newVideoBlob,
-                    `video_gen_${nodeId}.mp4`
-                  );
-                  driveFileId = uploaded.fileId;
-                  driveViewLink = uploaded.webViewLink;
-
-                  if (driveFileId !== nodeId) {
-                    await storeImage(driveFileId, newVideoBlob, undefined, true);
-                    await storeImage(nodeId, newVideoBlob, undefined, true);
-                  }
-                } catch (uploadErr) {
-                  console.warn('Drive upload failed for retried video:', uploadErr);
-                }
-              }
-
-              const objectUrl = URL.createObjectURL(newVideoBlob);
-              nodeObjectUrlCache.set(driveFileId, objectUrl);
-              nodeObjectUrlCache.set(nodeId, objectUrl);
-
-              updateNodesAndSave(prev => {
-                const exists = prev.some(n => n.id === nodeId);
-                if (!exists) return prev;
-                return prev.map(node => {
-                  if (node.id !== nodeId) return node;
-                  return {
-                    ...node,
-                    type: 'video',
-                    width: 480,
-                    height: 270,
-                    content: driveFileId,
-                    driveFileId: driveFileId !== nodeId ? driveFileId : undefined,
-                    originalFileName: `video_${nodeId}.mp4`,
-                    driveViewLink,
-                    status: 'idle',
-                    errorMessage: undefined,
-                    updatedAt: Date.now(),
-                  };
-                });
-              });
-              showToast('影片節點重試生成成功！');
-            } else if (result.url) {
-              const targetUrl = result.url;
-              nodeObjectUrlCache.set(nodeId, targetUrl);
-              updateNodesAndSave(prev => {
-                const exists = prev.some(n => n.id === nodeId);
-                if (!exists) return prev;
-                return prev.map(node => {
-                  if (node.id !== nodeId) return node;
-                  return {
-                    ...node,
-                    type: 'video',
-                    width: 480,
-                    height: 270,
-                    content: targetUrl,
-                    driveFileId: undefined,
-                    originalFileName: `video_${nodeId}.mp4`,
-                    driveViewLink: targetUrl,
-                    status: 'idle',
-                    errorMessage: undefined,
-                    updatedAt: Date.now(),
-                  };
-                });
-              });
-              showToast('影片節點重試生成成功！');
-
-              (async () => {
-                try {
-                  const fetchedBlob = await fetchImageBlob(targetUrl);
-                  if (!fetchedBlob) return;
-
-                  const videoBlob = fetchedBlob.type?.includes('video')
-                    ? fetchedBlob
-                    : new Blob([fetchedBlob], { type: 'video/mp4' });
-
-                  await storeImage(nodeId, videoBlob);
-                  const objectUrl = URL.createObjectURL(videoBlob);
-                  nodeObjectUrlCache.set(nodeId, objectUrl);
-
-                  const activeToken = (await getValidAccessToken()) || getAccessToken() || token;
-                  const targetProj = currentProjectRef.current || currentProject;
-                  const projFolderId =
-                    targetProj?.folderId ||
-                    (activeToken && targetProj?.spreadsheetId
-                      ? await getFileParentFolderId(activeToken, targetProj.spreadsheetId)
-                      : null);
-
-                  let driveFileId = nodeId;
-                  let driveViewLink = targetUrl;
-
-                  if (activeToken && projFolderId) {
-                    const assetsFolderId =
-                      targetProj?.assetsFolderId ||
-                      (await ensureAssetsFolder(activeToken, projFolderId));
-                    const uploaded = await uploadAssetToDrive(
-                      activeToken,
-                      assetsFolderId,
-                      videoBlob,
-                      `video_gen_${nodeId}.mp4`
-                    );
-                    driveFileId = uploaded.fileId;
-                    driveViewLink = uploaded.webViewLink || targetUrl;
-
-                    if (driveFileId !== nodeId) {
-                      await storeImage(driveFileId, videoBlob, undefined, true);
-                      await storeImage(nodeId, videoBlob, undefined, true);
-                      nodeObjectUrlCache.set(driveFileId, objectUrl);
-                    }
-                  }
-
-                  updateNodesAndSave(prev => {
-                    const exists = prev.some(n => n.id === nodeId);
-                    if (!exists) return prev;
-                    return prev.map(node => {
-                      if (node.id !== nodeId) return node;
-                      return {
-                        ...node,
-                        type: 'video',
-                        content: driveFileId,
-                        driveFileId: driveFileId !== nodeId ? driveFileId : undefined,
-                        driveViewLink,
-                        status: 'idle',
-                        errorMessage: undefined,
-                        updatedAt: Date.now(),
-                      };
-                    });
-                  });
-                } catch (driveErr) {
-                  console.warn('Background retry video fetch/upload to Drive failed:', driveErr);
-                }
-              })();
-            }
-          } else if (result.type === 'image') {
-            const variant = await saveGeneratedImage(result, { ...targetNode, type: 'image' } as ImageNode, currentProject);
-            updateNodesAndSave(previous => previous.map(node => node.id === nodeId
-              ? { ...applyImageVariant({ ...node, type: 'image', variants: [variant] } as ImageNode, variant), updatedAt: Date.now() } : node));
-          } else {
-            // Text output
-            updateNodesAndSave(prev => {
-              const exists = prev.some(n => n.id === nodeId);
-              if (!exists) return prev;
-              return prev.map(node => {
-                if (node.id !== nodeId) return node;
-                return {
-                  ...node,
-                  type: 'text',
-                  content: result.text,
-                  status: 'idle',
-                  errorMessage: undefined,
-                  updatedAt: Date.now(),
-                };
-              });
-            });
-            showToast('節點重試生成成功！');
-          }
-        } catch (err: any) {
-          console.error('Retry generation error for node:', nodeId, err);
-          const errorMsg = err.message || '重試失敗，請檢查 API Key 或網路設定。';
-          updateNodesAndSave(prev => {
-            const exists = prev.some(n => n.id === nodeId);
-            if (!exists) return prev;
-            return prev.map(node => {
-              if (node.id !== nodeId) return node;
-              return {
-                ...node,
-                status: 'error',
-                errorMessage: errorMsg,
-                updatedAt: Date.now(),
-              };
-            });
-          });
-          showToast('重試生成失敗：' + (err.message || '未知錯誤'));
-        } finally {
-          setActiveJobCount(c => Math.max(0, c - 1));
-        }
-      })();
+      // 4. Run async generation via shared runner
+      void runNodeGenerationJob({
+        mode: 'retry',
+        nodeId,
+        targetNode,
+        sourceNodes,
+        modelId: targetModelId,
+        modelName: modelInfo?.name || targetModelId,
+        params: (targetNode as any)?.generationParams || getModelParams(targetModelId),
+        fallbackToken: getAccessToken(),
+        currentProject,
+        getLatestProject: () => currentProjectRef.current,
+        updateNodesAndSave,
+        onJobDone: () => setActiveJobCount(c => Math.max(0, c - 1)),
+        showToast,
+      });
     },
     [selectedModelId, currentProject, updateNodesAndSave, showToast, handleRegenerateImageNode]
   );
