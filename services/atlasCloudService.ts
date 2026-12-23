@@ -1099,6 +1099,115 @@ export type GenerationResult =
   | { type: 'video'; blob?: Blob; url?: string; mimeType?: string }
   | { type: 'text'; text: string };
 
+const atlasInputSchemaCache = new Map<string, Record<string, any> | null>();
+
+/**
+ * Fetches and caches the OpenAPI Input.properties for an Atlas Cloud model from its official schema URL.
+ * Uses the configured CORS proxy (since static.atlascloud.ai does not emit ACAO headers) with direct fallback.
+ */
+async function fetchAtlasInputSchemaProperties(schemaUrl?: string): Promise<Record<string, any> | null> {
+  if (!schemaUrl) return null;
+  if (atlasInputSchemaCache.has(schemaUrl)) {
+    return atlasInputSchemaCache.get(schemaUrl) ?? null;
+  }
+
+  const candidates: string[] = [];
+  const proxied = resolveCorsProxyUrl(schemaUrl);
+  if (proxied) candidates.push(proxied);
+  candidates.push(schemaUrl);
+
+  for (const url of candidates) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const props = json?.components?.schemas?.Input?.properties || json?.properties || null;
+      if (props && typeof props === 'object') {
+        atlasInputSchemaCache.set(schemaUrl, props);
+        return props;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  atlasInputSchemaCache.set(schemaUrl, null);
+  return null;
+}
+
+/**
+ * Maps prepared reference image URLs into the exact field name(s) expected by the target Atlas Cloud model
+ * (e.g. `reference_images` for Muse Video 2 / Seedance 2.5, `refers: [{ url, type }]` for MiniMax / Wan 3.0,
+ * or `image` / `images` for standard image-to-video & image-edit models).
+ */
+export function applyAtlasImageInputsToPayload(
+  payload: Record<string, any>,
+  imageUrls: string[],
+  modelId: string,
+  schemaProps: Record<string, any> | null
+): void {
+  if (imageUrls.length === 0) return;
+
+  if (schemaProps) {
+    let matchedAny = false;
+    if ('reference_images' in schemaProps) {
+      payload.reference_images = imageUrls;
+      matchedAny = true;
+    }
+    if ('refers' in schemaProps) {
+      payload.refers = imageUrls.map(url => ({ url, type: 'image' }));
+      matchedAny = true;
+    }
+    if ('images' in schemaProps) {
+      payload.images = imageUrls;
+      matchedAny = true;
+    }
+    if ('image_urls' in schemaProps) {
+      payload.image_urls = imageUrls;
+      matchedAny = true;
+    }
+    if ('reference_image_urls' in schemaProps) {
+      payload.reference_image_urls = imageUrls;
+      matchedAny = true;
+    }
+    if ('image' in schemaProps) {
+      payload.image = imageUrls[0];
+      matchedAny = true;
+    }
+    if ('first_frame_image' in schemaProps) {
+      payload.first_frame_image = imageUrls[0];
+      matchedAny = true;
+    }
+    if ('start_image' in schemaProps) {
+      payload.start_image = imageUrls[0];
+      matchedAny = true;
+    }
+    if (matchedAny) return;
+  }
+
+  const lower = modelId.toLowerCase();
+  if (lower.includes('reference-to-video')) {
+    if (lower.includes('minimax') || lower.includes('wan-3') || lower.includes('wan3')) {
+      payload.refers = imageUrls.map(url => ({ url, type: 'image' }));
+      payload.reference_images = imageUrls;
+    } else {
+      // Muse Video 2, Seedance 2.5, Grok Imagine, Gemini Omni, etc.
+      payload.reference_images = imageUrls;
+      payload.images = imageUrls;
+      payload.image = imageUrls[0];
+    }
+    return;
+  }
+
+  payload.image = imageUrls[0];
+  payload.images = imageUrls;
+  payload.reference_images = imageUrls;
+  payload.reference_image_urls = imageUrls;
+}
+
 /**
  * Execute generation via Atlas Cloud API (Supports Image Generation, Qwen Image Editing, and Multimodal LLMs)
  */
@@ -1207,16 +1316,26 @@ export async function generateWithAtlasCloud(
       }
     }
 
+    const schemaUrl = typeof (actualModelInfo?.apiData as any)?.schema === 'string'
+      ? (actualModelInfo?.apiData as any).schema
+      : undefined;
+    const schemaProps = await fetchAtlasInputSchemaProperties(schemaUrl);
+
     const payload: any = {
       model: actualModelId,
       prompt: finalPrompt,
-      ratio: effectiveVideoRatio,
     };
 
-    if (referenceImageUrls.length > 0) {
-      payload.image = referenceImageUrls[0];
-      payload.images = referenceImageUrls;
+    if (schemaProps && 'aspect_ratio' in schemaProps && !('ratio' in schemaProps)) {
+      payload.aspect_ratio = effectiveVideoRatio;
+    } else {
+      payload.ratio = effectiveVideoRatio;
+      if (actualModelId.toLowerCase().includes('muse-video')) {
+        payload.aspect_ratio = effectiveVideoRatio;
+      }
     }
+
+    applyAtlasImageInputsToPayload(payload, referenceImageUrls, actualModelId, schemaProps);
 
     if (params?.resolution) {
       payload.resolution = params.resolution;
@@ -1422,10 +1541,11 @@ export async function generateWithAtlasCloud(
       }
 
       if (referenceImageUrls.length > 0) {
-        // Official Atlas Cloud schema accepts "images"
-        payload.images = referenceImageUrls;
-        payload.reference_image_urls = referenceImageUrls;
-        payload.image = referenceImageUrls[0];
+        const schemaUrl = typeof (actualModelInfo?.apiData as any)?.schema === 'string'
+          ? (actualModelInfo?.apiData as any).schema
+          : undefined;
+        const schemaProps = await fetchAtlasInputSchemaProperties(schemaUrl);
+        applyAtlasImageInputsToPayload(payload, referenceImageUrls, actualModelId, schemaProps);
 
         // Compute aspect-ratio matched dimensions (multiples of 32 between 512 and 2048) if ratio is auto or size wasn't set
         if (requestedRatio === 'auto' || !payload.size) {
