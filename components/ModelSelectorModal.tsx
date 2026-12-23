@@ -66,6 +66,95 @@ function formatTokens(tokens?: number): string {
   return `${tokens} tokens`;
 }
 
+function normalizeSearchText(value: string): string {
+  return value.toLowerCase().replace(/[\s\-_/.,()]+/g, '');
+}
+
+function isSubsequenceMatch(needle: string, haystack: string): boolean {
+  if (!needle) return true;
+  let ni = 0;
+  for (let hi = 0; hi < haystack.length && ni < needle.length; hi++) {
+    if (haystack[hi] === needle[ni]) ni++;
+  }
+  return ni === needle.length;
+}
+
+/**
+ * Flexible partial / multi-token / separator-insensitive / fuzzy matcher for model search.
+ * Returns a positive relevance score if matched, or 0 if not matched.
+ */
+function scoreModelSearchMatch(model: ModelInfo, rawQuery: string): number {
+  const trimmed = rawQuery.trim().toLowerCase();
+  if (!trimmed) return 1;
+
+  const nameLower = model.name.toLowerCase();
+  const idLower = model.id.toLowerCase();
+  const descLower = (model.description || '').toLowerCase();
+  const apiRaw = (model.apiData as any) || {};
+  const metaLower = [
+    model.badge || '',
+    model.tag || '',
+    model.provider || '',
+    apiRaw.organization || '',
+    apiRaw.familyName || '',
+    apiRaw.familyDisplayName || '',
+    ...(Array.isArray(apiRaw.categories) ? apiRaw.categories : []),
+    ...(Array.isArray(apiRaw.tags) ? apiRaw.tags : []),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const normQuery = normalizeSearchText(trimmed);
+  const normName = normalizeSearchText(nameLower);
+  const normId = normalizeSearchText(idLower);
+  const normMeta = normalizeSearchText(metaLower);
+  const normDesc = normalizeSearchText(descLower);
+
+  let score = 0;
+
+  // 1. Direct full-query bonuses
+  if (idLower === trimmed || nameLower === trimmed) score += 1000;
+  else if (nameLower.startsWith(trimmed) || idLower.startsWith(trimmed)) score += 500;
+  else if (nameLower.includes(trimmed) || idLower.includes(trimmed)) score += 300;
+  else if (normQuery && (normName.includes(normQuery) || normId.includes(normQuery))) score += 220;
+
+  // 2. Multi-token partial match (every token must match somewhere across name/id/meta/desc)
+  const tokens = trimmed.split(/[\s\-_/]+/).filter(Boolean);
+  if (tokens.length > 0) {
+    let allTokensMatched = true;
+    let tokenScore = 0;
+
+    for (const token of tokens) {
+      const normToken = normalizeSearchText(token);
+      if (nameLower.includes(token) || idLower.includes(token)) {
+        tokenScore += 100;
+      } else if (normToken && (normName.includes(normToken) || normId.includes(normToken))) {
+        tokenScore += 80;
+      } else if (metaLower.includes(token) || (normToken && normMeta.includes(normToken))) {
+        tokenScore += 40;
+      } else if (descLower.includes(token) || (normToken && normDesc.includes(normToken))) {
+        tokenScore += 15;
+      } else {
+        allTokensMatched = false;
+        break;
+      }
+    }
+
+    if (allTokensMatched) {
+      score += tokenScore;
+    }
+  }
+
+  // 3. Subsequence fuzzy match on normalized name/id (e.g. "sd25" -> "seedance-2.5", "qie" -> "qwen-image-edit")
+  if (score === 0 && normQuery.length >= 2) {
+    if (isSubsequenceMatch(normQuery, normName) || isSubsequenceMatch(normQuery, normId)) {
+      score = 50;
+    }
+  }
+
+  return score;
+}
+
 const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
   isOpen,
   onClose,
@@ -108,50 +197,41 @@ const ModelSelectorModal: React.FC<ModelSelectorModalProps> = ({
   };
 
   const filteredModels = useMemo(() => {
-    return models.filter(model => {
+    const hasQuery = Boolean(searchQuery.trim());
+    const scored: Array<{ model: ModelInfo; score: number }> = [];
+
+    for (const model of models) {
       // Tab filter
       if (activeTab === 'atlascloud') {
-        if (model.provider !== 'atlascloud' && model.category !== 'atlascloud') {
-          return false;
-        }
+        if (model.provider !== 'atlascloud' && model.category !== 'atlascloud') continue;
       } else if (activeTab === 'video') {
-        if (!model.capabilities.supportsVideoOutput && model.category !== 'video') {
-          return false;
-        }
+        if (!model.capabilities.supportsVideoOutput && model.category !== 'video') continue;
       } else if (activeTab === 'image') {
-        if (!model.capabilities.supportsImageOutput && model.category !== 'image') {
-          return false;
-        }
+        if (!model.capabilities.supportsImageOutput && model.category !== 'image') continue;
       } else if (activeTab === 'recommended') {
-        if (!model.capabilities.isRecommended && model.category !== 'recommended') {
-          return false;
-        }
+        if (!model.capabilities.isRecommended && model.category !== 'recommended') continue;
       } else if (activeTab === 'fast') {
-        if (!model.capabilities.isFast && model.category !== 'fast') {
-          return false;
-        }
+        if (!model.capabilities.isFast && model.category !== 'fast') continue;
       } else if (activeTab === 'reasoning') {
-        if (!model.thinking && !model.capabilities.isPro && model.category !== 'reasoning') {
-          return false;
-        }
+        if (!model.thinking && !model.capabilities.isPro && model.category !== 'reasoning') continue;
       } else if (activeTab !== 'all' && model.category !== activeTab) {
-        return false;
+        continue;
       }
 
-      // Search query filter
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesName = model.name.toLowerCase().includes(q);
-        const matchesId = model.id.toLowerCase().includes(q);
-        const matchesDesc = model.description.toLowerCase().includes(q);
-        const matchesBadge = (model.badge || '').toLowerCase().includes(q);
-        const matchesTag = (model.tag || '').toLowerCase().includes(q);
-        const matchesProvider = (model.provider || '').toLowerCase().includes(q);
-        return matchesName || matchesId || matchesDesc || matchesBadge || matchesTag || matchesProvider;
+      if (hasQuery) {
+        const score = scoreModelSearchMatch(model, searchQuery);
+        if (score <= 0) continue;
+        scored.push({ model, score });
+      } else {
+        scored.push({ model, score: 0 });
       }
+    }
 
-      return true;
-    });
+    if (hasQuery) {
+      scored.sort((a, b) => b.score - a.score);
+    }
+
+    return scored.map(item => item.model);
   }, [models, activeTab, searchQuery]);
 
   if (!isOpen) return null;
