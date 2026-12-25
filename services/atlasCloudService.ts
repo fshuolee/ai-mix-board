@@ -1486,10 +1486,26 @@ export async function generateWithAtlasCloud(
       throw new Error('未取得影片生成任務 ID');
     }
 
-    // Poll prediction status (up to 90 attempts ~180 seconds)
-    const maxAttempts = 90;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      await new Promise(r => setTimeout(r, 2000));
+    // Poll prediction status using wall-clock deadline + adaptive backoff.
+    // Long / high-resolution / ESR videos (e.g. 15-30s on Muse Video 2, Seedance 2.5, Wan 3.0)
+    // routinely take 5-15+ minutes on Atlas Cloud.
+    const requestedDurationNum = typeof payload.duration === 'number' ? payload.duration : 5;
+    const requestedResStr = typeof payload.resolution === 'string' ? payload.resolution.toLowerCase() : '';
+    const isHeavyVideo =
+      requestedDurationNum > 10 ||
+      requestedDurationNum === -1 ||
+      requestedResStr.includes('1080') ||
+      requestedResStr.includes('1440') ||
+      requestedResStr.includes('4k') ||
+      requestedResStr.includes('esr');
+    const maxWaitMs = isHeavyVideo ? 20 * 60 * 1000 : 12 * 60 * 1000;
+    const pollStartedAt = Date.now();
+    let consecutiveServerErrors = 0;
+
+    while (Date.now() - pollStartedAt < maxWaitMs) {
+      const elapsedMs = Date.now() - pollStartedAt;
+      const pollDelayMs = elapsedMs < 60_000 ? 2500 : elapsedMs < 300_000 ? 4000 : 6000;
+      await new Promise(r => setTimeout(r, pollDelayMs));
 
       let statusRes: Response;
       try {
@@ -1501,6 +1517,16 @@ export async function generateWithAtlasCloud(
       } catch (netErr) {
         console.warn('Network issue polling video status:', netErr);
         continue;
+      }
+
+      if (statusRes.status === 429 || statusRes.status >= 500) {
+        consecutiveServerErrors++;
+        console.warn(`Transient Atlas status ${statusRes.status} while polling video ${predictionId} (${consecutiveServerErrors}/6)`);
+        if (consecutiveServerErrors < 6) {
+          continue;
+        }
+      } else {
+        consecutiveServerErrors = 0;
       }
 
       let statusData: any;
@@ -1531,12 +1557,13 @@ export async function generateWithAtlasCloud(
         throw new Error('影片生成成功但未取得有效影片網址');
       }
 
-      if (status === 'failed' || status === 'error') {
-        throw new Error(dataObj?.error || statusData?.message || `Atlas Cloud 影片生成失敗 (${statusRes.status})`);
+      if (status === 'failed' || status === 'error' || status === 'canceled' || status === 'cancelled') {
+        throw new Error(dataObj?.error || statusData?.message || `Atlas Cloud 影片生成失敗 (${status})`);
       }
     }
 
-    throw new Error('Atlas Cloud 影片生成等待逾時，請稍後重試');
+    const waitedMinutes = Math.round((Date.now() - pollStartedAt) / 60_000);
+    throw new Error(`Atlas Cloud 影片生成等待逾時（已等待約 ${waitedMinutes} 分鐘，任務 ID: ${predictionId}），請稍後重試`);
   }
 
   const isEditModel =
