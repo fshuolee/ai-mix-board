@@ -664,6 +664,252 @@ export function getModelParamSchema(modelInfo: ModelInfo): {
 }
 
 /**
+ * Format a numeric/enum duration value from a live OpenAPI schema into a user-facing label.
+ */
+function formatDurationOptionLabel(val: number | string, enumLabels?: Record<string, string>): string {
+  const key = String(val);
+  if (enumLabels && typeof enumLabels[key] === 'string' && enumLabels[key].trim()) {
+    const custom = enumLabels[key].trim();
+    if (Number(val) === -1) return `自動 (${custom})`;
+    return custom;
+  }
+  if (Number(val) === -1) return '自動 (Auto / Smart)';
+  return `${val} 秒`;
+}
+
+/**
+ * Check whether an array of numbers forms a contiguous arithmetic progression with step 1 (e.g. [5,6,7,...,15]).
+ */
+function isContiguousIntegerRange(nums: number[]): boolean {
+  if (nums.length < 2) return false;
+  const sorted = [...nums].sort((a, b) => a - b);
+  for (let i = 0; i < sorted.length; i++) {
+    if (!Number.isInteger(sorted[i])) return false;
+    if (i > 0 && sorted[i] - sorted[i - 1] !== 1) return false;
+  }
+  return true;
+}
+
+/**
+ * Overlay live OpenAPI Input.properties (e.g. from Atlas Cloud model schema JSON) onto a static parameter schema.
+ * Dynamically adapts video duration (range slider vs discrete buttons/dropdown), resolution tiers,
+ * aspect ratios, and hides unsupported video parameters when the live schema explicitly defines the model's inputs.
+ */
+export function applyLiveSchemaOverrides(
+  baseSchema: { fields: ModelParamField[]; groups: ModelParamGroup[] },
+  liveProps: Record<string, any> | null | undefined
+): { fields: ModelParamField[]; groups: ModelParamGroup[] } {
+  if (!liveProps || typeof liveProps !== 'object' || Object.keys(liveProps).length === 0) {
+    return baseSchema;
+  }
+
+  const ratioProp = liveProps.aspect_ratio || liveProps.ratio;
+  const durationProp = liveProps.duration;
+  const resolutionProp = liveProps.resolution;
+
+  const updatedFields: ModelParamField[] = [];
+
+  for (const field of baseSchema.fields) {
+    // 1. Duration (slider for min/max or contiguous ranges, segmented for <=5 options, select for larger/smart enums)
+    if (field.id === 'duration') {
+      if (!durationProp) {
+        // Model schema has no duration parameter at all -> hide it
+        continue;
+      }
+
+      const rawEnum = Array.isArray(durationProp.enum) ? durationProp.enum : null;
+      const enumLabels =
+        durationProp['x-enum-labels'] && typeof durationProp['x-enum-labels'] === 'object'
+          ? (durationProp['x-enum-labels'] as Record<string, string>)
+          : undefined;
+      const schemaDefault = durationProp.default !== undefined ? durationProp.default : field.defaultValue;
+      const schemaDesc =
+        typeof durationProp.description === 'string' && durationProp.description.trim()
+          ? durationProp.description.trim()
+          : field.description;
+
+      if (rawEnum && rawEnum.length > 0) {
+        const numericValues = rawEnum.map((v: any) => Number(v)).filter((n: number) => Number.isFinite(n));
+        const hasNegativeAuto = numericValues.includes(-1);
+
+        if (!hasNegativeAuto && numericValues.length > 5 && isContiguousIntegerRange(numericValues)) {
+          const min = Math.min(...numericValues);
+          const max = Math.max(...numericValues);
+          const defNum = Number(schemaDefault);
+          updatedFields.push({
+            ...field,
+            type: 'slider',
+            min,
+            max,
+            step: 1,
+            unit: '秒',
+            defaultValue: Number.isFinite(defNum) && defNum >= min && defNum <= max ? defNum : min,
+            description: schemaDesc,
+            options: undefined,
+          });
+        } else {
+          const options = rawEnum.map((val: any) => ({
+            label: formatDurationOptionLabel(val, enumLabels),
+            value: typeof val === 'string' && !Number.isNaN(Number(val)) ? Number(val) : val,
+          }));
+          const normalizedDefault =
+            options.find(o => o.value === schemaDefault || String(o.value) === String(schemaDefault))?.value ??
+            options[0].value;
+          updatedFields.push({
+            ...field,
+            type: options.length <= 5 ? 'segmented' : 'select',
+            defaultValue: normalizedDefault,
+            description: schemaDesc,
+            options,
+            min: undefined,
+            max: undefined,
+            step: undefined,
+          });
+        }
+        continue;
+      }
+
+      const min = typeof durationProp.minimum === 'number' ? durationProp.minimum : undefined;
+      const max = typeof durationProp.maximum === 'number' ? durationProp.maximum : undefined;
+      if (min !== undefined && max !== undefined && max > min) {
+        const step = typeof durationProp.step === 'number' && durationProp.step > 0 ? durationProp.step : 1;
+        const defNum = Number(schemaDefault);
+        const clampedDefault = Number.isFinite(defNum)
+          ? Math.min(max, Math.max(min, defNum))
+          : min;
+        updatedFields.push({
+          ...field,
+          type: 'slider',
+          min,
+          max,
+          step,
+          unit: '秒',
+          defaultValue: clampedDefault,
+          description: schemaDesc,
+          options: undefined,
+        });
+        continue;
+      }
+
+      updatedFields.push({ ...field, defaultValue: schemaDefault, description: schemaDesc });
+      continue;
+    }
+
+    // 2. Resolution (hide if unsupported, switch to dropdown if > 4 options)
+    if (field.id === 'resolution') {
+      if (!resolutionProp) {
+        continue;
+      }
+      const rawEnum = Array.isArray(resolutionProp.enum) ? resolutionProp.enum : null;
+      if (rawEnum && rawEnum.length > 0) {
+        const options = rawEnum.map((val: any) => ({
+          label: String(val),
+          value: String(val),
+        }));
+        const schemaDefault =
+          resolutionProp.default !== undefined && rawEnum.includes(resolutionProp.default)
+            ? String(resolutionProp.default)
+            : options[0].value;
+        updatedFields.push({
+          ...field,
+          type: options.length <= 4 ? 'segmented' : 'select',
+          defaultValue: schemaDefault,
+          options,
+        });
+        continue;
+      }
+      updatedFields.push(field);
+      continue;
+    }
+
+    // 3. Aspect Ratio (keep 'auto' first, then populate exact model enum ratios)
+    if (field.id === 'aspectRatio' && ratioProp && Array.isArray(ratioProp.enum) && ratioProp.enum.length > 0) {
+      const ratioMap = new Map(ASPECT_RATIO_OPTIONS.map(o => [o.value, o]));
+      const modelRatios = ratioProp.enum
+        .map((v: any) => String(v))
+        .filter((v: string) => v !== 'auto' && v !== 'adaptive');
+
+      const options = [
+        { label: '依照原圖 (Auto)', value: 'auto', description: '自動符合輸入參考圖之比例' },
+        ...modelRatios.map((r: string) => {
+          const preset = ratioMap.get(r);
+          return preset
+            ? { label: preset.label, value: r, description: preset.description }
+            : { label: r, value: r };
+        }),
+      ];
+
+      const rawDefault = typeof ratioProp.default === 'string' ? ratioProp.default : 'auto';
+      const defaultValue = rawDefault === 'adaptive' ? 'auto' : (options.some(o => o.value === rawDefault) ? rawDefault : 'auto');
+
+      updatedFields.push({
+        ...field,
+        defaultValue,
+        options,
+      });
+      continue;
+    }
+
+    // 4. Hide legacy video-only controls if the live schema does not declare them
+    if (field.id === 'fps' && !('fps' in liveProps)) continue;
+    if (field.id === 'motionScale' && !('motion_scale' in liveProps) && !('motion_bucket_id' in liveProps)) continue;
+    if (field.id === 'cameraMovement' && !('camera_movement' in liveProps) && !('camera_control' in liveProps)) continue;
+
+    updatedFields.push(field);
+  }
+
+  const activeGroupIds = new Set(updatedFields.map(f => f.group));
+  const activeGroups = PARAM_GROUPS.filter(g => activeGroupIds.has(g.id));
+
+  return { fields: updatedFields, groups: activeGroups };
+}
+
+/**
+ * Normalize a single field value so it stays valid against the active schema field constraints.
+ */
+export function normalizeParamValueForField(field: ModelParamField, rawValue: any): any {
+  if (rawValue === undefined || rawValue === null) return field.defaultValue;
+
+  if (field.type === 'slider' || field.type === 'number') {
+    const num = Number(rawValue);
+    if (!Number.isFinite(num)) return field.defaultValue;
+    let clamped = num;
+    if (typeof field.min === 'number') clamped = Math.max(field.min, clamped);
+    if (typeof field.max === 'number') clamped = Math.min(field.max, clamped);
+    if (typeof field.step === 'number' && field.step > 0 && typeof field.min === 'number') {
+      clamped = field.min + Math.round((clamped - field.min) / field.step) * field.step;
+      if (typeof field.max === 'number') clamped = Math.min(field.max, clamped);
+    }
+    return clamped;
+  }
+
+  if (field.options && field.options.length > 0) {
+    const exact = field.options.find(o => o.value === rawValue);
+    if (exact) return exact.value;
+
+    const strVal = String(rawValue).toLowerCase();
+    const caseInsensitive = field.options.find(o => String(o.value).toLowerCase() === strVal);
+    if (caseInsensitive) return caseInsensitive.value;
+
+    // For numeric option lists (like duration), snap to closest numeric option (excluding -1)
+    const numVal = Number(rawValue);
+    if (Number.isFinite(numVal)) {
+      const numericOpts = field.options
+        .map(o => ({ opt: o, num: Number(o.value) }))
+        .filter(item => Number.isFinite(item.num) && item.num >= 0);
+      if (numericOpts.length > 0) {
+        numericOpts.sort((a, b) => Math.abs(a.num - numVal) - Math.abs(b.num - numVal));
+        return numericOpts[0].opt.value;
+      }
+    }
+
+    return field.defaultValue;
+  }
+
+  return rawValue;
+}
+
+/**
  * Get default parameter object for a model
  */
 export function getDefaultParams(modelId: string, modelInfo?: ModelInfo): Record<string, any> {
@@ -711,8 +957,14 @@ export function saveModelParams(modelId: string, params: Record<string, any>): v
 /**
  * Reset model params to defaults
  */
-export function resetModelParams(modelId: string, modelInfo?: ModelInfo): Record<string, any> {
-  const defaults = getDefaultParams(modelId, modelInfo);
+export function resetModelParams(
+  modelId: string,
+  modelInfo?: ModelInfo,
+  schemaFields?: ModelParamField[]
+): Record<string, any> {
+  const defaults = schemaFields
+    ? Object.fromEntries(schemaFields.map(f => [f.id, f.defaultValue]))
+    : getDefaultParams(modelId, modelInfo);
   if (typeof localStorage !== 'undefined') {
     localStorage.removeItem(`${STORAGE_PREFIX}${modelId}`);
   }
@@ -722,8 +974,15 @@ export function resetModelParams(modelId: string, modelInfo?: ModelInfo): Record
 /**
  * Check if current params differ from defaults
  */
-export function countModifiedParams(modelId: string, params: Record<string, any>, modelInfo?: ModelInfo): number {
-  const defaults = getDefaultParams(modelId, modelInfo);
+export function countModifiedParams(
+  modelId: string,
+  params: Record<string, any>,
+  modelInfo?: ModelInfo,
+  schemaFields?: ModelParamField[]
+): number {
+  const defaults = schemaFields
+    ? Object.fromEntries(schemaFields.map(f => [f.id, f.defaultValue]))
+    : getDefaultParams(modelId, modelInfo);
   let count = 0;
   for (const [key, val] of Object.entries(params)) {
     if (key === 'rawPayload') {

@@ -30,6 +30,8 @@ import {
 import { CanvasNode, ModelInfo, ModelParamField, ModelParamGroup } from '../types';
 import {
   getModelParamSchema,
+  applyLiveSchemaOverrides,
+  normalizeParamValueForField,
   getModelParams,
   saveModelParams,
   resetModelParams,
@@ -38,6 +40,7 @@ import {
   getModelModality,
   parseRawPayload,
 } from '../services/modelParamsService';
+import { fetchAtlasInputSchemaProperties } from '../services/atlasCloudService';
 import { getModelById } from '../services/modelsConfig';
 import { t, Locale } from '../services/i18n';
 
@@ -90,10 +93,34 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     advanced: false,
   });
   const [jsonError, setJsonError] = useState<string | null>(null);
+  const [liveSchemaProps, setLiveSchemaProps] = useState<Record<string, any> | null>(null);
 
   const modelInfo = useMemo(() => getModelById(selectedModelId), [selectedModelId]);
   const modality = useMemo(() => getModelModality(modelInfo), [modelInfo]);
-  const schema = useMemo(() => getModelParamSchema(modelInfo), [modelInfo]);
+  const liveSchemaUrl =
+    typeof (modelInfo.apiData as any)?.schema === 'string'
+      ? ((modelInfo.apiData as any).schema as string)
+      : undefined;
+
+  useEffect(() => {
+    if (!isOpen || !liveSchemaUrl) {
+      setLiveSchemaProps(null);
+      return;
+    }
+    let cancelled = false;
+    setLiveSchemaProps(null);
+    fetchAtlasInputSchemaProperties(liveSchemaUrl).then(props => {
+      if (!cancelled) setLiveSchemaProps(props);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, liveSchemaUrl]);
+
+  const schema = useMemo(
+    () => applyLiveSchemaOverrides(getModelParamSchema(modelInfo), liveSchemaProps),
+    [modelInfo, liveSchemaProps]
+  );
 
   // If a node is selected and has generationParams, allow switching to node tab
   const singleSelectedNode = selectedNodes.length === 1 ? selectedNodes[0] : null;
@@ -105,8 +132,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   }, [modality]);
 
   const modifiedCount = useMemo(() => {
-    return countModifiedParams(selectedModelId, params, modelInfo);
-  }, [selectedModelId, params, modelInfo]);
+    return countModifiedParams(selectedModelId, params, modelInfo, schema.fields);
+  }, [selectedModelId, params, modelInfo, schema.fields]);
 
   // Update field value
   const handleFieldChange = (fieldId: string, value: any) => {
@@ -130,16 +157,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   // Reset to default
   const handleResetDefaults = () => {
-    const defaults = resetModelParams(selectedModelId, modelInfo);
+    const defaults = resetModelParams(selectedModelId, modelInfo, schema.fields);
     onParamsChange(defaults);
     setJsonError(null);
   };
 
-  // Apply preset
+  // Apply preset (normalized against active schema bounds/options)
   const handleApplyPreset = (presetId: string) => {
     const targetPreset = relevantPresets.find(p => p.id === presetId);
     if (!targetPreset) return;
-    const merged = { ...params, ...targetPreset.params };
+    const fieldById = new Map(schema.fields.map(f => [f.id, f]));
+    const normalizedPresetParams: Record<string, any> = {};
+    for (const [k, v] of Object.entries(targetPreset.params)) {
+      const field = fieldById.get(k);
+      normalizedPresetParams[k] = field ? normalizeParamValueForField(field, v) : v;
+    }
+    const merged = { ...params, ...normalizedPresetParams };
     onParamsChange(merged);
     saveModelParams(selectedModelId, merged);
   };
@@ -495,7 +528,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     {isExpanded && (
                       <div className="p-3 space-y-3.5 divide-y divide-gray-850/60 border-t border-gray-800/60">
                         {fieldsInGroup.map(field => {
-                          const value = params[field.id] !== undefined ? params[field.id] : field.defaultValue;
+                          const rawValue = params[field.id] !== undefined ? params[field.id] : field.defaultValue;
+                          const value =
+                            field.type === 'slider' || field.type === 'select' || field.type === 'segmented'
+                              ? normalizeParamValueForField(field, rawValue)
+                              : rawValue;
                           const isModified = value !== field.defaultValue;
 
                           return (
@@ -555,14 +592,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                                       max={field.max}
                                       step={field.step}
                                       value={value}
-                                      onChange={e =>
-                                        handleFieldChange(
-                                          field.id,
+                                      onChange={e => {
+                                        const parsed =
                                           field.step && field.step < 1
                                             ? parseFloat(e.target.value)
-                                            : parseInt(e.target.value, 10)
-                                        )
-                                      }
+                                            : parseInt(e.target.value, 10);
+                                        if (Number.isFinite(parsed)) {
+                                          handleFieldChange(field.id, parsed);
+                                        }
+                                      }}
                                       className="w-full text-center text-xs font-mono py-1 bg-gray-950 border border-gray-800 rounded-lg text-blue-300 focus:outline-none focus:border-blue-500"
                                     />
                                     {field.unit && (
@@ -659,12 +697,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               {field.type === 'select' && (
                                 <div className="relative pt-1">
                                   <select
-                                    value={value}
-                                    onChange={e => handleFieldChange(field.id, e.target.value)}
+                                    value={String(value)}
+                                    onChange={e => {
+                                      const matched = (field.options || []).find(
+                                        opt => String(opt.value) === e.target.value
+                                      );
+                                      handleFieldChange(field.id, matched ? matched.value : e.target.value);
+                                    }}
                                     className="w-full text-xs bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-gray-200 appearance-none focus:outline-none focus:border-blue-500 cursor-pointer"
                                   >
                                     {(field.options || []).map(opt => (
-                                      <option key={opt.value} value={opt.value} className="bg-gray-900 text-white">
+                                      <option key={String(opt.value)} value={String(opt.value)} className="bg-gray-900 text-white">
                                         {t('opt.' + opt.value, locale) !== 'opt.' + opt.value ? t('opt.' + opt.value, locale) : (t('cam.' + opt.value, locale) !== 'cam.' + opt.value ? t('cam.' + opt.value, locale) : opt.label)}
                                       </option>
                                     ))}

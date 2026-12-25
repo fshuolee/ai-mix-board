@@ -1100,42 +1100,95 @@ export type GenerationResult =
   | { type: 'text'; text: string };
 
 const atlasInputSchemaCache = new Map<string, Record<string, any> | null>();
+const atlasInputSchemaInFlight = new Map<string, Promise<Record<string, any> | null>>();
 
 /**
  * Fetches and caches the OpenAPI Input.properties for an Atlas Cloud model from its official schema URL.
  * Uses the configured CORS proxy (since static.atlascloud.ai does not emit ACAO headers) with direct fallback.
  */
-async function fetchAtlasInputSchemaProperties(schemaUrl?: string): Promise<Record<string, any> | null> {
+export async function fetchAtlasInputSchemaProperties(schemaUrl?: string): Promise<Record<string, any> | null> {
   if (!schemaUrl) return null;
   if (atlasInputSchemaCache.has(schemaUrl)) {
     return atlasInputSchemaCache.get(schemaUrl) ?? null;
   }
+  const existing = atlasInputSchemaInFlight.get(schemaUrl);
+  if (existing) return existing;
 
-  const candidates: string[] = [];
-  const proxied = resolveCorsProxyUrl(schemaUrl);
-  if (proxied) candidates.push(proxied);
-  candidates.push(schemaUrl);
+  const task = (async (): Promise<Record<string, any> | null> => {
+    const candidates: string[] = [];
+    const proxied = resolveCorsProxyUrl(schemaUrl);
+    if (proxied) candidates.push(proxied);
+    candidates.push(schemaUrl);
 
-  for (const url of candidates) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const json = await res.json();
-      const props = json?.components?.schemas?.Input?.properties || json?.properties || null;
-      if (props && typeof props === 'object') {
-        atlasInputSchemaCache.set(schemaUrl, props);
-        return props;
+    for (const url of candidates) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4000);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timer);
+        if (!res.ok) continue;
+        const json = await res.json();
+        const props = json?.components?.schemas?.Input?.properties || json?.properties || null;
+        if (props && typeof props === 'object') {
+          atlasInputSchemaCache.set(schemaUrl, props);
+          return props;
+        }
+      } catch {
+        // Try next candidate
       }
-    } catch {
-      // Try next candidate
     }
+
+    atlasInputSchemaCache.set(schemaUrl, null);
+    return null;
+  })();
+
+  atlasInputSchemaInFlight.set(schemaUrl, task);
+  try {
+    return await task;
+  } finally {
+    atlasInputSchemaInFlight.delete(schemaUrl);
+  }
+}
+
+/**
+ * Normalize a requested video duration against a live Atlas OpenAPI duration schema property.
+ */
+export function normalizeAtlasDuration(requestedDuration: unknown, durationSchema: any): number {
+  const parsed = requestedDuration !== undefined && requestedDuration !== null ? Number(requestedDuration) : NaN;
+
+  if (durationSchema && typeof durationSchema === 'object') {
+    const rawEnum = Array.isArray(durationSchema.enum) ? durationSchema.enum : null;
+    if (rawEnum && rawEnum.length > 0) {
+      const numericEnum = rawEnum.map((v: any) => Number(v)).filter((n: number) => Number.isFinite(n));
+      if (Number.isFinite(parsed) && numericEnum.includes(parsed)) {
+        return parsed;
+      }
+      if (!Number.isFinite(parsed)) {
+        const schemaDef = Number(durationSchema.default);
+        if (Number.isFinite(schemaDef) && numericEnum.includes(schemaDef)) return schemaDef;
+        return numericEnum[0] ?? 5;
+      }
+      const positive = numericEnum.filter((n: number) => n >= 0);
+      const pool = positive.length > 0 ? positive : numericEnum;
+      pool.sort((a: number, b: number) => Math.abs(a - parsed) - Math.abs(b - parsed));
+      return pool[0] ?? 5;
+    }
+
+    const min = typeof durationSchema.minimum === 'number' ? durationSchema.minimum : undefined;
+    const max = typeof durationSchema.maximum === 'number' ? durationSchema.maximum : undefined;
+    const step = typeof durationSchema.step === 'number' && durationSchema.step > 0 ? durationSchema.step : undefined;
+    const fallbackDef = Number.isFinite(Number(durationSchema.default)) ? Number(durationSchema.default) : 5;
+    let value = Number.isFinite(parsed) ? parsed : fallbackDef;
+    if (min !== undefined) value = Math.max(min, value);
+    if (max !== undefined) value = Math.min(max, value);
+    if (step !== undefined && min !== undefined) {
+      value = min + Math.round((value - min) / step) * step;
+      if (max !== undefined) value = Math.min(max, value);
+    }
+    return value;
   }
 
-  atlasInputSchemaCache.set(schemaUrl, null);
-  return null;
+  return Number.isFinite(parsed) ? parsed : 5;
 }
 
 /**
@@ -1305,21 +1358,44 @@ export async function generateWithAtlasCloud(
 
     const customRawPayload = parseRawPayload(params?.rawPayload);
 
-    const requestedRatio = params?.aspectRatio || 'auto';
-    let effectiveVideoRatio = requestedRatio;
-    if (requestedRatio === 'auto') {
-      const refNode = imageNodes[0];
-      if (refNode && refNode.width && refNode.height) {
-        effectiveVideoRatio = findClosestAspectRatio(refNode.width, refNode.height, ['16:9', '9:16', '1:1', '4:3']);
-      } else {
-        effectiveVideoRatio = '16:9';
-      }
-    }
-
     const schemaUrl = typeof (actualModelInfo?.apiData as any)?.schema === 'string'
       ? (actualModelInfo?.apiData as any).schema
       : undefined;
     const schemaProps = await fetchAtlasInputSchemaProperties(schemaUrl);
+
+    const requestedRatio = params?.aspectRatio || 'auto';
+    const ratioSchemaKey =
+      schemaProps && 'aspect_ratio' in schemaProps && !('ratio' in schemaProps)
+        ? 'aspect_ratio'
+        : 'ratio';
+    const ratioEnum: string[] | null = Array.isArray(schemaProps?.[ratioSchemaKey]?.enum)
+      ? schemaProps[ratioSchemaKey].enum.map((v: any) => String(v))
+      : null;
+
+    let effectiveVideoRatio = requestedRatio;
+    if (requestedRatio === 'auto') {
+      if (ratioEnum?.includes('adaptive')) {
+        effectiveVideoRatio = 'adaptive';
+      } else {
+        const allowedRatios =
+          ratioEnum && ratioEnum.some(r => r.includes(':'))
+            ? ratioEnum.filter(r => r.includes(':'))
+            : ['16:9', '9:16', '1:1', '4:3'];
+        const refNode = imageNodes[0];
+        if (refNode && refNode.width && refNode.height) {
+          effectiveVideoRatio = findClosestAspectRatio(refNode.width, refNode.height, allowedRatios);
+        } else {
+          effectiveVideoRatio =
+            (typeof schemaProps?.[ratioSchemaKey]?.default === 'string' && schemaProps[ratioSchemaKey].default) ||
+            '16:9';
+        }
+      }
+    } else if (ratioEnum && !ratioEnum.includes(requestedRatio)) {
+      effectiveVideoRatio =
+        (typeof schemaProps?.[ratioSchemaKey]?.default === 'string' && schemaProps[ratioSchemaKey].default) ||
+        ratioEnum[0] ||
+        requestedRatio;
+    }
 
     const payload: any = {
       model: actualModelId,
@@ -1337,7 +1413,25 @@ export async function generateWithAtlasCloud(
 
     applyAtlasImageInputsToPayload(payload, referenceImageUrls, actualModelId, schemaProps);
 
-    if (params?.resolution) {
+    if (schemaProps) {
+      if ('resolution' in schemaProps) {
+        const resEnum: string[] | null = Array.isArray(schemaProps.resolution?.enum)
+          ? schemaProps.resolution.enum.map((v: any) => String(v))
+          : null;
+        if (params?.resolution) {
+          if (resEnum) {
+            const matched = resEnum.find(
+              r => r === params.resolution || r.toLowerCase() === String(params.resolution).toLowerCase()
+            );
+            payload.resolution = matched ?? schemaProps.resolution.default ?? resEnum[0];
+          } else {
+            payload.resolution = params.resolution;
+          }
+        } else if (schemaProps.resolution?.default !== undefined) {
+          payload.resolution = schemaProps.resolution.default;
+        }
+      }
+    } else if (params?.resolution) {
       payload.resolution = params.resolution;
     } else if (actualModelId.includes('h3-fast')) {
       payload.resolution = '480P';
@@ -1345,15 +1439,17 @@ export async function generateWithAtlasCloud(
       payload.resolution = '720P';
     }
 
-    payload.duration = params?.duration !== undefined ? Number(params.duration) : 5;
+    if (!schemaProps || 'duration' in schemaProps) {
+      payload.duration = normalizeAtlasDuration(params?.duration, schemaProps?.duration);
+    }
 
-    if (params?.fps) {
+    if (params?.fps && (!schemaProps || 'fps' in schemaProps)) {
       payload.fps = Number(params.fps);
     }
-    if (params?.motionScale) {
+    if (params?.motionScale && (!schemaProps || 'motion_scale' in schemaProps)) {
       payload.motion_scale = Number(params.motionScale);
     }
-    if (params?.cameraMovement && params.cameraMovement !== 'none') {
+    if (params?.cameraMovement && params.cameraMovement !== 'none' && (!schemaProps || 'camera_movement' in schemaProps)) {
       payload.camera_movement = params.cameraMovement;
     }
     if (typeof params?.seed === 'number' && params.seed !== -1) {
