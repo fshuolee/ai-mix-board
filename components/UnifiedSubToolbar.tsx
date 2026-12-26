@@ -22,9 +22,10 @@ import {
   Bookmark,
   Hand,
   BoxSelect,
+  GitBranch,
 } from 'lucide-react';
 import { CanvasNode } from '../types';
-import { getDefaultNodeSize } from '../services/nodeSizingService';
+import { AutoArrangeLayout, getDefaultNodeSize } from '../services/nodeSizingService';
 import { Locale, t } from '../services/i18n';
 
 export interface UnifiedSubToolbarProps {
@@ -46,7 +47,8 @@ export interface UnifiedSubToolbarProps {
 
   // Selection contextual actions
   selectedNodes: CanvasNode[];
-  onAutoArrange?: (layout: 'grid' | 'horizontal' | 'vertical') => void;
+  totalNodeCount?: number;
+  onAutoArrange?: (layout: AutoArrangeLayout) => void;
   onAlign?: (type: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') => void;
   onDistribute?: (type: 'horizontal' | 'vertical') => void;
   onResetAspect?: () => void;
@@ -88,6 +90,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
   onDownloadAllImages,
 
   selectedNodes = [],
+  totalNodeCount = 0,
   onAutoArrange,
   onAlign,
   onDistribute,
@@ -351,29 +354,51 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
               setShowSizeMenu(false);
               setDownloadDropdownOpen(false);
             }}
-            disabled={isLocked || selectionCount < 2}
+            disabled={isLocked || (selectionCount < 2 && totalNodeCount < 2)}
             className={`p-1 sm:p-1.5 rounded-lg transition-colors flex items-center gap-0.5 ${
-              isLocked || selectionCount < 2
+              isLocked || (selectionCount < 2 && totalNodeCount < 2)
                 ? 'opacity-30 cursor-not-allowed text-gray-500'
                 : showAlignMenu
                 ? 'bg-blue-600/30 text-blue-300'
                 : 'hover:bg-gray-850 text-gray-400 hover:text-white'
             }`}
-            title={selectionCount < 2 ? '請選取至少 2 個節點以進行對齊' : t('selection.align', locale)}
+            title={
+              selectionCount < 2 && totalNodeCount < 2
+                ? '畫布至少需有 2 個節點才可排版'
+                : selectionCount < 2
+                ? `${t('selection.arrange', locale)} (${t('selection.wholeBoard', locale)})`
+                : t('selection.align', locale)
+            }
           >
             <AlignCenterHorizontal className="w-3.5 h-3.5 text-blue-400" />
             <ChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${showAlignMenu ? 'rotate-180' : ''}`} />
           </button>
 
           {showAlignMenu && (
-            <div className="absolute top-full left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 mt-1.5 p-2 bg-gray-900/95 backdrop-blur-xl border border-gray-700 rounded-xl shadow-2xl space-y-2 min-w-[210px] max-w-[calc(100vw-1rem)] animate-in fade-in zoom-in-95 duration-100 z-50">
+            <div className="absolute top-full left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 mt-1.5 p-2 bg-gray-900/95 backdrop-blur-xl border border-gray-700 rounded-xl shadow-2xl space-y-2 min-w-[236px] max-w-[calc(100vw-1rem)] animate-in fade-in zoom-in-95 duration-100 z-50">
               {/* Auto Arrange Options */}
               {onAutoArrange && (
                 <div>
-                  <div className="px-1 pb-1 text-[10px] text-gray-400 font-semibold uppercase tracking-wider">
-                    {t('selection.arrange', locale)}
+                  <div className="px-1 pb-1 text-[10px] text-gray-400 font-semibold uppercase tracking-wider flex items-center justify-between gap-1">
+                    <span>{t('selection.arrange', locale)}</span>
+                    {selectionCount < 2 && (
+                      <span className="text-[9px] font-normal px-1.5 py-0.2 rounded bg-blue-500/15 text-blue-300 normal-case">
+                        {t('selection.wholeBoard', locale)}
+                      </span>
+                    )}
                   </div>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-4 gap-1">
+                    <button
+                      onClick={() => {
+                        onAutoArrange('lineage');
+                        setShowAlignMenu(false);
+                      }}
+                      className="p-1.5 rounded-lg bg-gray-800/60 hover:bg-gray-800 hover:text-blue-300 text-gray-300 flex flex-col items-center justify-center gap-1 transition-colors"
+                      title={t('selection.lineage', locale)}
+                    >
+                      <GitBranch className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-[10px]">{t('selection.lineageShort', locale)}</span>
+                    </button>
                     <button
                       onClick={() => {
                         onAutoArrange('grid');
@@ -412,7 +437,7 @@ export const UnifiedSubToolbar: React.FC<UnifiedSubToolbarProps> = ({
               )}
 
               {/* Horizontal Alignment */}
-              {onAlign && (
+              {onAlign && selectionCount >= 2 && (
                 <>
                   <div className="pt-1 border-t border-gray-800">
                     <div className="px-1 pb-1 text-[10px] text-gray-400 font-semibold">{t('selection.align', locale)} (水平)</div>

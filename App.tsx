@@ -120,6 +120,7 @@ import {
   resetNodesAspectRatio,
   applyOptimalSizeToNodes,
   autoArrangeNodes,
+  AutoArrangeLayout,
   alignNodes,
   distributeNodes,
   AlignType,
@@ -2821,8 +2822,9 @@ const App: React.FC = () => {
     },
     onAutoArrangeSelected: () => {
       const selected = currentBoardNodes.filter(n => selectedNodeIds.has(n.id));
-      if (selected.length > 1) {
-        autoArrangeNodes(selected, 'grid', updateMultipleNodes);
+      const targets = selected.length > 1 ? selected : currentBoardNodes;
+      if (targets.length > 1) {
+        autoArrangeNodes(targets, 'grid', updateMultipleNodes);
       }
     },
     onPaste: handlePaste,
@@ -2909,12 +2911,16 @@ const App: React.FC = () => {
   }, []);
 
   const handleAutoArrange = useCallback(
-    (layout: 'grid' | 'horizontal' | 'vertical') => {
+    (layout: AutoArrangeLayout) => {
       const selected = currentBoardNodes.filter(n => selectedNodeIds.has(n.id));
-      if (selected.length === 0) return;
-      autoArrangeNodes(selected, layout, updateMultipleNodes);
+      const targets = selected.length >= 2 ? selected : currentBoardNodes;
+      if (targets.length <= 1) return;
+      autoArrangeNodes(targets, layout, updateMultipleNodes);
+      if (selected.length < 2) {
+        showToast(`已整理整張畫布（${targets.length} 個節點）`, 'info');
+      }
     },
-    [currentBoardNodes, selectedNodeIds, updateMultipleNodes]
+    [currentBoardNodes, selectedNodeIds, updateMultipleNodes, showToast]
   );
 
   const handleResetAspect = useCallback(() => {
@@ -3194,6 +3200,7 @@ const App: React.FC = () => {
         onExportBoardImage={isCurrentBoardLocked ? undefined : handleExportBoardImage}
         onDownloadAllImages={isCurrentBoardLocked ? undefined : handleDownloadAllBoardImages}
         selectedNodes={currentBoardNodes.filter(n => selectedNodeIds.has(n.id))}
+        totalNodeCount={currentBoardNodes.length}
         onAutoArrange={handleAutoArrange}
         onAlign={handleAlignNodes}
         onDistribute={handleDistributeNodes}

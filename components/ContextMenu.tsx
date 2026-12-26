@@ -30,9 +30,10 @@ import {
   AlignCenter,
   AlignRight,
   Sliders,
+  GitBranch,
 } from 'lucide-react';
 import { CanvasNode } from '../types';
-import { getDefaultNodeSize } from '../services/nodeSizingService';
+import { AutoArrangeLayout, getDefaultNodeSize } from '../services/nodeSizingService';
 import { Locale, t } from '../services/i18n';
 
 export interface ContextMenuProps {
@@ -45,7 +46,7 @@ export interface ContextMenuProps {
   canRedo?: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
-  onAutoArrange: (layout: 'grid' | 'horizontal' | 'vertical') => void;
+  onAutoArrange: (layout: AutoArrangeLayout) => void;
   onAlign?: (type: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') => void;
   onDistribute?: (type: 'horizontal' | 'vertical') => void;
   onResetAspect: () => void;
@@ -164,7 +165,15 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
         <>
           {/* Header indicator */}
           <div className="px-3 py-1.5 border-b border-gray-800/80 flex items-center justify-between text-[11px] text-gray-400 font-medium">
-            <span>{count > 1 ? `${count} ${t('selection.objects', locale)}` : (selectedNodes[0]?.type === 'image' ? t('context.imageNode', locale) : t('context.textNode', locale))}</span>
+            <span>
+              {count > 1
+                ? `${count} ${t('selection.objects', locale)}`
+                : selectedNodes[0]?.type === 'image'
+                ? t('context.imageNode', locale)
+                : selectedNodes[0]?.type === 'video'
+                ? t('context.videoNode', locale)
+                : t('context.textNode', locale)}
+            </span>
             <span className="text-[10px] text-gray-500 font-mono">{t('context.menu', locale)}</span>
           </div>
 
@@ -173,6 +182,18 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
             <div className="px-2.5 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
               {t('context.layout', locale)}
             </div>
+            <button
+              onClick={() => {
+                onAutoArrange('lineage');
+                onClose();
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between hover:bg-emerald-600/20 hover:text-emerald-300 transition-colors group text-left"
+            >
+              <div className="flex items-center gap-2">
+                <GitBranch className="w-4 h-4 text-emerald-400" />
+                <span>{t('selection.lineage', locale)}</span>
+              </div>
+            </button>
             <button
               onClick={() => {
                 onAutoArrange('grid');
