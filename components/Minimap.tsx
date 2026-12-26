@@ -249,6 +249,8 @@ export const Minimap: React.FC<MinimapProps> = ({
                   ? 'bg-amber-400 ring-1 ring-amber-300 z-10'
                   : node.type === 'image'
                   ? 'bg-blue-500/80'
+                  : node.type === 'video'
+                  ? 'bg-cyan-500/80'
                   : 'bg-purple-500/80'
               }`}
             />

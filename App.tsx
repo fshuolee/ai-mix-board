@@ -1537,6 +1537,17 @@ const App: React.FC = () => {
           createdAt: Date.now(),
         };
         addNode(duplicatedImageNode);
+      } else if (nodeToDuplicate.type === 'video') {
+        const vid = nodeToDuplicate as VideoNode;
+        const duplicatedVideoNode: VideoNode = {
+          ...vid,
+          id: newId,
+          x: vid.x + shift,
+          y: vid.y + shift,
+          boardId,
+          createdAt: Date.now(),
+        };
+        addNode(duplicatedVideoNode);
       } else {
         const txt = nodeToDuplicate as TextNode;
         const duplicatedTextNode: TextNode = {

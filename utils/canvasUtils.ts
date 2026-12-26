@@ -2,6 +2,7 @@ import { CanvasNode, ImageNode, TextNode, VideoNode } from '../types';
 import { getImage } from '../services/dbService';
 import { getAssetBlobFromDrive } from '../services/googleDriveService';
 import { getAccessToken } from '../services/googleAuthService';
+import { resolveCorsProxyUrl } from '../services/corsProxyService';
 
 export const blobToBase64 = (blob: Blob): Promise<string> => {
   return new Promise((resolve, reject) => {
@@ -127,7 +128,10 @@ export async function getNodeBlob(
 
     let blob: Blob | null = null;
     try {
-      blob = await getImage(fileId);
+      for (const candidateId of new Set([fileId, vidNode.content, node.id].filter(Boolean))) {
+        blob = await getImage(candidateId);
+        if (blob) break;
+      }
     } catch (err) {
       console.warn('Failed to retrieve video from IndexedDB:', err);
     }
@@ -141,13 +145,21 @@ export async function getNodeBlob(
     }
 
     if (!blob && vidNode.content && (vidNode.content.startsWith('blob:') || vidNode.content.startsWith('data:') || vidNode.content.startsWith('http'))) {
-      try {
-        const res = await fetch(vidNode.content);
-        if (res.ok) {
-          blob = await res.blob();
+      const fetchUrls = [vidNode.content];
+      if (vidNode.content.startsWith('http')) {
+        const proxied = resolveCorsProxyUrl(vidNode.content);
+        if (proxied) fetchUrls.push(proxied);
+      }
+      for (const url of fetchUrls) {
+        try {
+          const res = await fetch(url);
+          if (res.ok) {
+            blob = await res.blob();
+            break;
+          }
+        } catch (err) {
+          console.warn('Failed to fetch video from content URL:', err);
         }
-      } catch (err) {
-        console.warn('Failed to fetch video from content URL:', err);
       }
     }
 
@@ -487,6 +499,12 @@ export async function exportBoardToPng(
         ctx.textBaseline = 'middle';
         ctx.fillText('圖像資源', drawX + w / 2, drawY + h / 2);
       }
+    } else if (node.type === 'video') {
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+      ctx.font = '13px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🎬 影片資源', drawX + w / 2, drawY + h / 2);
     } else if (node.type === 'text') {
       const textNode = node as TextNode;
       // Draw text card inner styling

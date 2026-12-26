@@ -855,6 +855,65 @@ export function applyLiveSchemaOverrides(
     if (field.id === 'motionScale' && !('motion_scale' in liveProps) && !('motion_bucket_id' in liveProps)) continue;
     if (field.id === 'cameraMovement' && !('camera_movement' in liveProps) && !('camera_control' in liveProps)) continue;
 
+    // 5. Image model live-schema controls (steps, cfgScale, negativePrompt, sampler, imageGuidanceScale)
+    if (field.id === 'steps') {
+      const stepsProp = liveProps.num_inference_steps || liveProps.steps;
+      if (!stepsProp) continue;
+      updatedFields.push({
+        ...field,
+        min: typeof stepsProp.minimum === 'number' ? stepsProp.minimum : field.min,
+        max: typeof stepsProp.maximum === 'number' ? stepsProp.maximum : field.max,
+        step: typeof stepsProp.step === 'number' && stepsProp.step > 0 ? stepsProp.step : field.step,
+        defaultValue: typeof stepsProp.default === 'number' ? stepsProp.default : field.defaultValue,
+      });
+      continue;
+    }
+
+    if (field.id === 'cfgScale') {
+      const cfgProp = liveProps.guidance_scale || liveProps.cfg_scale;
+      if (!cfgProp) continue;
+      updatedFields.push({
+        ...field,
+        min: typeof cfgProp.minimum === 'number' ? cfgProp.minimum : field.min,
+        max: typeof cfgProp.maximum === 'number' ? cfgProp.maximum : field.max,
+        step: typeof cfgProp.step === 'number' && cfgProp.step > 0 ? cfgProp.step : field.step,
+        defaultValue: typeof cfgProp.default === 'number' ? cfgProp.default : field.defaultValue,
+      });
+      continue;
+    }
+
+    if (field.id === 'negativePrompt' && !('negative_prompt' in liveProps)) continue;
+
+    if (field.id === 'sampler') {
+      const samplerProp = liveProps.sampler;
+      if (!samplerProp) continue;
+      if (Array.isArray(samplerProp.enum) && samplerProp.enum.length > 0) {
+        const options = samplerProp.enum.map((v: any) => ({ label: String(v), value: String(v) }));
+        updatedFields.push({
+          ...field,
+          options,
+          defaultValue:
+            samplerProp.default !== undefined && samplerProp.enum.includes(samplerProp.default)
+              ? String(samplerProp.default)
+              : options[0].value,
+        });
+        continue;
+      }
+    }
+
+    if (field.id === 'imageGuidanceScale') {
+      const igsProp = liveProps.image_guidance_scale;
+      if (!igsProp) continue;
+      updatedFields.push({
+        ...field,
+        min: typeof igsProp.minimum === 'number' ? igsProp.minimum : field.min,
+        max: typeof igsProp.maximum === 'number' ? igsProp.maximum : field.max,
+        step: typeof igsProp.step === 'number' && igsProp.step > 0 ? igsProp.step : field.step,
+        defaultValue: typeof igsProp.default === 'number' ? igsProp.default : field.defaultValue,
+      });
+      continue;
+    }
+
     updatedFields.push(field);
   }
 

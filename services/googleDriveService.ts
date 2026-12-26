@@ -908,9 +908,9 @@ async function healProjectMediaNodes(
   nodes: CanvasNode[] = []
 ): Promise<{ healedNodes: CanvasNode[]; healedCount: number }> {
   const unlinkedImageNodes = nodes.filter(n => {
-    if (n.type !== 'image') return false;
-    const img = n as ImageNode;
-    return !img.driveFileId || !isDriveFileId(img.driveFileId) || img.driveFileId === img.id;
+    if (n.type !== 'image' && n.type !== 'video') return false;
+    const media = n as ImageNode | VideoNode;
+    return !media.driveFileId || !isDriveFileId(media.driveFileId) || media.driveFileId === media.id;
   });
 
   if (unlinkedImageNodes.length === 0) {
@@ -957,8 +957,8 @@ async function healProjectMediaNodes(
 
     let healedCount = 0;
     const healedNodes = nodes.map(n => {
-      if (n.type !== 'image') return n;
-      const img = n as ImageNode;
+      if (n.type !== 'image' && n.type !== 'video') return n;
+      const img = n as ImageNode | VideoNode;
       const isUnlinked = !img.driveFileId || !isDriveFileId(img.driveFileId) || img.driveFileId === img.id;
       if (!isUnlinked) return n;
 

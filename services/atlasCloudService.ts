@@ -1192,6 +1192,109 @@ export function normalizeAtlasDuration(requestedDuration: unknown, durationSchem
 }
 
 /**
+ * Shared wall-clock polling helper for Atlas Cloud prediction jobs (both video and image).
+ * Uses adaptive backoff, retries transient 429/5xx responses, detects cancellation, and
+ * reports elapsed minutes + predictionId on timeout.
+ */
+async function pollAtlasPrediction(options: {
+  predictionId: string;
+  apiKey: string;
+  kind: 'video' | 'image';
+  maxWaitMs: number;
+}): Promise<GenerationResult> {
+  const { predictionId, apiKey, kind, maxWaitMs } = options;
+  const label = kind === 'video' ? '影片' : '影像';
+  const pollStartedAt = Date.now();
+  let consecutiveServerErrors = 0;
+
+  while (Date.now() - pollStartedAt < maxWaitMs) {
+    const elapsedMs = Date.now() - pollStartedAt;
+    const pollDelayMs =
+      kind === 'video'
+        ? elapsedMs < 60_000
+          ? 2500
+          : elapsedMs < 300_000
+          ? 4000
+          : 6000
+        : elapsedMs < 30_000
+        ? 1500
+        : elapsedMs < 120_000
+        ? 2500
+        : 4000;
+    await new Promise(r => setTimeout(r, pollDelayMs));
+
+    let statusRes: Response;
+    try {
+      statusRes = await fetch(`https://api.atlascloud.ai/api/v1/model/prediction/${predictionId}`, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+      });
+    } catch (netErr) {
+      console.warn(`Network issue polling ${kind} status:`, netErr);
+      continue;
+    }
+
+    if (statusRes.status === 429 || statusRes.status >= 500) {
+      consecutiveServerErrors++;
+      console.warn(
+        `Transient Atlas status ${statusRes.status} while polling ${kind} ${predictionId} (${consecutiveServerErrors}/6)`
+      );
+      if (consecutiveServerErrors < 6) {
+        continue;
+      }
+    } else {
+      consecutiveServerErrors = 0;
+    }
+
+    let statusData: any;
+    try {
+      statusData = await statusRes.json();
+    } catch {
+      if (!statusRes.ok) {
+        throw new Error(`Atlas Cloud ${label}任務查詢失敗 (${statusRes.status})`);
+      }
+      continue;
+    }
+
+    if (!statusRes.ok) {
+      const errMsg =
+        statusData?.message ||
+        statusData?.error ||
+        statusData?.data?.error ||
+        `Atlas Cloud ${label}生成失敗 (${statusRes.status})`;
+      throw new Error(errMsg);
+    }
+
+    const dataObj = statusData?.data || statusData;
+    const status = dataObj?.status?.toLowerCase();
+
+    if (status === 'completed' || status === 'succeeded') {
+      const outputs = dataObj?.outputs || dataObj?.output;
+      const targetUrl = Array.isArray(outputs) ? outputs[0] : outputs;
+      if (typeof targetUrl === 'string' && (targetUrl.startsWith('http') || targetUrl.startsWith('data:'))) {
+        const blob = await fetchImageBlob(targetUrl);
+        return kind === 'video'
+          ? { type: 'video', blob: blob || undefined, url: targetUrl, mimeType: 'video/mp4' }
+          : { type: 'image', blob: blob || undefined, url: targetUrl };
+      }
+      throw new Error(kind === 'video' ? '影片生成成功但未取得有效影片網址' : '生圖成功但未取得有效圖片 URL');
+    }
+
+    if (status === 'failed' || status === 'error' || status === 'canceled' || status === 'cancelled') {
+      throw new Error(
+        dataObj?.error || statusData?.message || `Atlas Cloud ${label}生成失敗 (${status})`
+      );
+    }
+  }
+
+  const waitedMinutes = Math.max(1, Math.round((Date.now() - pollStartedAt) / 60_000));
+  throw new Error(
+    `Atlas Cloud ${label}生成等待逾時（已等待約 ${waitedMinutes} 分鐘，任務 ID: ${predictionId}），請稍後重試`
+  );
+}
+
+/**
  * Maps prepared reference image URLs into the exact field name(s) expected by the target Atlas Cloud model
  * (e.g. `reference_images` for Muse Video 2 / Seedance 2.5, `refers: [{ url, type }]` for MiniMax / Wan 3.0,
  * or `image` / `images` for standard image-to-video & image-edit models).
@@ -1499,71 +1602,13 @@ export async function generateWithAtlasCloud(
       requestedResStr.includes('4k') ||
       requestedResStr.includes('esr');
     const maxWaitMs = isHeavyVideo ? 20 * 60 * 1000 : 12 * 60 * 1000;
-    const pollStartedAt = Date.now();
-    let consecutiveServerErrors = 0;
 
-    while (Date.now() - pollStartedAt < maxWaitMs) {
-      const elapsedMs = Date.now() - pollStartedAt;
-      const pollDelayMs = elapsedMs < 60_000 ? 2500 : elapsedMs < 300_000 ? 4000 : 6000;
-      await new Promise(r => setTimeout(r, pollDelayMs));
-
-      let statusRes: Response;
-      try {
-        statusRes = await fetch(`https://api.atlascloud.ai/api/v1/model/prediction/${predictionId}`, {
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-          },
-        });
-      } catch (netErr) {
-        console.warn('Network issue polling video status:', netErr);
-        continue;
-      }
-
-      if (statusRes.status === 429 || statusRes.status >= 500) {
-        consecutiveServerErrors++;
-        console.warn(`Transient Atlas status ${statusRes.status} while polling video ${predictionId} (${consecutiveServerErrors}/6)`);
-        if (consecutiveServerErrors < 6) {
-          continue;
-        }
-      } else {
-        consecutiveServerErrors = 0;
-      }
-
-      let statusData: any;
-      try {
-        statusData = await statusRes.json();
-      } catch {
-        if (!statusRes.ok) {
-          throw new Error(`Atlas Cloud 影片任務查詢失敗 (${statusRes.status})`);
-        }
-        continue;
-      }
-
-      if (!statusRes.ok) {
-        const errMsg = statusData?.message || statusData?.error || statusData?.data?.error || `Atlas Cloud 影片生成失敗 (${statusRes.status})`;
-        throw new Error(errMsg);
-      }
-
-      const dataObj = statusData?.data || statusData;
-      const status = dataObj?.status?.toLowerCase();
-
-      if (status === 'completed' || status === 'succeeded') {
-        const outputs = dataObj?.outputs || dataObj?.output;
-        let targetUrl = Array.isArray(outputs) ? outputs[0] : outputs;
-        if (typeof targetUrl === 'string' && (targetUrl.startsWith('http') || targetUrl.startsWith('data:'))) {
-          const blob = await fetchImageBlob(targetUrl);
-          return { type: 'video', blob: blob || undefined, url: targetUrl, mimeType: 'video/mp4' };
-        }
-        throw new Error('影片生成成功但未取得有效影片網址');
-      }
-
-      if (status === 'failed' || status === 'error' || status === 'canceled' || status === 'cancelled') {
-        throw new Error(dataObj?.error || statusData?.message || `Atlas Cloud 影片生成失敗 (${status})`);
-      }
-    }
-
-    const waitedMinutes = Math.round((Date.now() - pollStartedAt) / 60_000);
-    throw new Error(`Atlas Cloud 影片生成等待逾時（已等待約 ${waitedMinutes} 分鐘，任務 ID: ${predictionId}），請稍後重試`);
+    return pollAtlasPrediction({
+      predictionId,
+      apiKey,
+      kind: 'video',
+      maxWaitMs,
+    });
   }
 
   const isEditModel =
@@ -1609,6 +1654,10 @@ export async function generateWithAtlasCloud(
     // Strategy A: Atlas Cloud Dedicated Image / Edit Endpoint (POST /api/v1/model/generateImage)
     try {
       const customRawPayload = parseRawPayload(params?.rawPayload);
+      const schemaUrl = typeof (actualModelInfo?.apiData as any)?.schema === 'string'
+        ? (actualModelInfo?.apiData as any).schema
+        : undefined;
+      const schemaProps = await fetchAtlasInputSchemaProperties(schemaUrl);
 
       const payload: any = {
         model: actualModelId,
@@ -1624,54 +1673,95 @@ export async function generateWithAtlasCloud(
         '21:9': '1536*640',
       };
 
+      const ratioSchemaKey =
+        schemaProps && 'aspect_ratio' in schemaProps && !('ratio' in schemaProps)
+          ? 'aspect_ratio'
+          : 'ratio';
+      const ratioEnum: string[] | null = Array.isArray(schemaProps?.[ratioSchemaKey]?.enum)
+        ? schemaProps[ratioSchemaKey].enum.map((v: any) => String(v))
+        : null;
+
       const requestedRatio = params?.aspectRatio || 'auto';
       let effectiveRatio: string;
       if (requestedRatio === 'auto') {
-        const refNode = imageNodes[0];
-        if (refNode && refNode.width && refNode.height) {
-          effectiveRatio = findClosestAspectRatio(refNode.width, refNode.height, ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9']);
+        if (ratioEnum?.includes('adaptive')) {
+          effectiveRatio = 'adaptive';
         } else {
-          effectiveRatio = '1:1';
+          const allowedRatios =
+            ratioEnum && ratioEnum.some(r => r.includes(':'))
+              ? ratioEnum.filter(r => r.includes(':'))
+              : ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9'];
+          const refNode = imageNodes[0];
+          if (refNode && refNode.width && refNode.height) {
+            effectiveRatio = findClosestAspectRatio(refNode.width, refNode.height, allowedRatios);
+          } else {
+            effectiveRatio =
+              (typeof schemaProps?.[ratioSchemaKey]?.default === 'string' && schemaProps[ratioSchemaKey].default) ||
+              '1:1';
+          }
         }
+      } else if (ratioEnum && !ratioEnum.includes(requestedRatio)) {
+        effectiveRatio =
+          (typeof schemaProps?.[ratioSchemaKey]?.default === 'string' && schemaProps[ratioSchemaKey].default) ||
+          ratioEnum[0] ||
+          requestedRatio;
       } else {
         effectiveRatio = requestedRatio;
       }
 
-      payload.ratio = effectiveRatio;
-      if (ratioMap[effectiveRatio]) {
-        payload.size = ratioMap[effectiveRatio];
+      if (schemaProps) {
+        if ('aspect_ratio' in schemaProps) {
+          payload.aspect_ratio = effectiveRatio;
+        }
+        if ('ratio' in schemaProps) {
+          payload.ratio = effectiveRatio;
+        }
+        if ('size' in schemaProps && ratioMap[effectiveRatio]) {
+          payload.size = ratioMap[effectiveRatio];
+        }
+      } else {
+        payload.ratio = effectiveRatio;
+        if (ratioMap[effectiveRatio]) {
+          payload.size = ratioMap[effectiveRatio];
+        }
       }
 
-      if (params?.negativePrompt) {
+      if (params?.negativePrompt && (!schemaProps || 'negative_prompt' in schemaProps)) {
         payload.negative_prompt = params.negativePrompt;
       }
       if (typeof params?.steps === 'number') {
-        payload.steps = params.steps;
-        payload.num_inference_steps = params.steps;
+        if (!schemaProps) {
+          payload.steps = params.steps;
+          payload.num_inference_steps = params.steps;
+        } else {
+          if ('steps' in schemaProps) payload.steps = params.steps;
+          if ('num_inference_steps' in schemaProps) payload.num_inference_steps = params.steps;
+        }
       }
       if (typeof params?.cfgScale === 'number') {
-        payload.cfg_scale = params.cfgScale;
-        payload.guidance_scale = params.cfgScale;
+        if (!schemaProps) {
+          payload.cfg_scale = params.cfgScale;
+          payload.guidance_scale = params.cfgScale;
+        } else {
+          if ('cfg_scale' in schemaProps) payload.cfg_scale = params.cfgScale;
+          if ('guidance_scale' in schemaProps) payload.guidance_scale = params.cfgScale;
+        }
       }
-      if (params?.sampler) {
+      if (params?.sampler && (!schemaProps || 'sampler' in schemaProps)) {
         payload.sampler = params.sampler;
       }
-      if (typeof params?.imageGuidanceScale === 'number') {
+      if (typeof params?.imageGuidanceScale === 'number' && (!schemaProps || 'image_guidance_scale' in schemaProps)) {
         payload.image_guidance_scale = params.imageGuidanceScale;
       }
-      if (typeof params?.seed === 'number' && params.seed !== -1) {
+      if (typeof params?.seed === 'number' && params.seed !== -1 && (!schemaProps || 'seed' in schemaProps)) {
         payload.seed = params.seed;
       }
 
       if (referenceImageUrls.length > 0) {
-        const schemaUrl = typeof (actualModelInfo?.apiData as any)?.schema === 'string'
-          ? (actualModelInfo?.apiData as any).schema
-          : undefined;
-        const schemaProps = await fetchAtlasInputSchemaProperties(schemaUrl);
         applyAtlasImageInputsToPayload(payload, referenceImageUrls, actualModelId, schemaProps);
 
-        // Compute aspect-ratio matched dimensions (multiples of 32 between 512 and 2048) if ratio is auto or size wasn't set
-        if (requestedRatio === 'auto' || !payload.size) {
+        // Compute aspect-ratio matched dimensions (multiples of 32 between 512 and 2048) if model accepts `size`
+        if ((!schemaProps || 'size' in schemaProps) && (requestedRatio === 'auto' || !payload.size)) {
           const refNode = imageNodes[0];
           if (refNode && refNode.width && refNode.height) {
             const ratio = refNode.width / refNode.height;
@@ -1726,57 +1816,12 @@ export async function generateWithAtlasCloud(
       const predictionId = predData?.data?.id || predData?.id || predData?.prediction_id;
 
       if (predictionId) {
-        // Poll prediction status
-        const maxAttempts = 60; // up to ~120 seconds
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          await new Promise(r => setTimeout(r, 2000));
-
-          let statusRes: Response;
-          try {
-            statusRes = await fetch(`https://api.atlascloud.ai/api/v1/model/prediction/${predictionId}`, {
-              headers: {
-                'Authorization': `Bearer ${apiKey}`,
-              },
-            });
-          } catch (netErr) {
-            console.warn('Network issue polling image status:', netErr);
-            continue;
-          }
-
-          let statusData: any;
-          try {
-            statusData = await statusRes.json();
-          } catch {
-            if (!statusRes.ok) {
-              throw new Error(`Atlas Cloud 影像任務查詢失敗 (${statusRes.status})`);
-            }
-            continue;
-          }
-
-          if (!statusRes.ok) {
-            const errMsg = statusData?.message || statusData?.error || statusData?.data?.error || `Atlas Cloud 影像生成失敗 (${statusRes.status})`;
-            throw new Error(errMsg);
-          }
-
-          const dataObj = statusData?.data || statusData;
-          const status = dataObj?.status?.toLowerCase();
-
-          if (status === 'completed' || status === 'succeeded') {
-            const outputs = dataObj?.outputs || dataObj?.output;
-            let targetUrl = Array.isArray(outputs) ? outputs[0] : outputs;
-            if (typeof targetUrl === 'string' && (targetUrl.startsWith('http') || targetUrl.startsWith('data:'))) {
-              const blob = await fetchImageBlob(targetUrl);
-              return { type: 'image', blob: blob || undefined, url: targetUrl };
-            }
-            throw new Error('生圖成功但未取得有效圖片 URL');
-          }
-
-          if (status === 'failed' || status === 'error') {
-            throw new Error(dataObj?.error || statusData?.message || 'Atlas Cloud 影像生成或編輯失敗');
-          }
-        }
-
-        throw new Error('Atlas Cloud 生成等待逾時，請稍後重試');
+        return pollAtlasPrediction({
+          predictionId,
+          apiKey,
+          kind: 'image',
+          maxWaitMs: 5 * 60 * 1000,
+        });
       }
     } catch (e: any) {
       console.warn('generateImage endpoint attempt failed, trying fallback:', e);
